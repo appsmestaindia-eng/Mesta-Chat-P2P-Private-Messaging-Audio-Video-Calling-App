@@ -349,10 +349,13 @@ Deno.serve(async (req) => {
   if (body.message_id) {
     const { data: msg } = await admin
       .from('messages')
-      .select('id, conversation_id, sender_id, msg_type, media_meta, preview_text')
+      .select('id, conversation_id, sender_id, msg_type, media_meta, preview_text, deleted_for_everyone')
       .eq('id', body.message_id)
       .maybeSingle();
     if (!msg) return json({ error: 'Message not found' }, 404);
+    if (msg.deleted_for_everyone) {
+      return json({ sent: 0, skipped: 1, failed: 0, reason: 'Message deleted for everyone' });
+    }
 
     // A user may only announce their own message. The database trigger is
     // trusted to announce any message, because it fires on the row itself.

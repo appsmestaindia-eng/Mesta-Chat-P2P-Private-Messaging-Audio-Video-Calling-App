@@ -1,5 +1,5 @@
-import { fetchConversation, fetchMembers, fetchMessages } from '@/services/api';
-import { readMeta, writeConversation, writeMembers, writeMessages } from '@/lib/chatCache';
+import { fetchConversation, fetchMembers, fetchMessages, fetchTombstonedMessages } from '@/services/api';
+import { readMessages, readMeta, writeConversation, writeMembers, writeMessages } from '@/lib/chatCache';
 
 /**
  * Warms the cache for a conversation the user is likely to open next.
@@ -48,14 +48,23 @@ export function prefetchConversation(accountId: string, conversationId: string):
       if (meta && Date.now() - meta.updated_at < FRESH_MS) return;
 
       const since = meta?.newest_at ?? null;
-      const rows = await fetchMessages(
-        conversationId,
-        since ? { since, limit: PREFETCH_LIMIT } : { limit: PREFETCH_LIMIT },
-      );
+      const cached = since ? await readMessages(accountId, conversationId, PREFETCH_LIMIT) : [];
+      const [rows, tombstones] = await Promise.all([
+        fetchMessages(
+          conversationId,
+          since ? { since, limit: PREFETCH_LIMIT } : { limit: PREFETCH_LIMIT },
+        ),
+        cached.length > 0
+          ? fetchTombstonedMessages(conversationId, cached.map((m) => m.id))
+          : Promise.resolve([]),
+      ]);
       if (rows.length) {
         await writeMessages(accountId, conversationId, rows, {
           hasMore: rows.length >= PREFETCH_LIMIT,
         });
+      }
+      if (tombstones.length) {
+        await writeMessages(accountId, conversationId, tombstones);
       }
 
       // Header and member list are needed for the first paint too, but only

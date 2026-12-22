@@ -632,6 +632,26 @@ export async function fetchHiddenMessageIds(conversationId: string): Promise<Set
 }
 
 /**
+ * Fetches tombstoned messages for a given set of message IDs in a conversation.
+ * Used during warm cache revalidation to reconcile any messages that were deleted
+ * for everyone while the user was offline, backgrounded, or in another chat.
+ */
+export async function fetchTombstonedMessages(
+  conversationId: string,
+  messageIds: string[],
+): Promise<Message[]> {
+  if (!messageIds.length) return [];
+  const { data, error } = await supabase
+    .from('messages')
+    .select(MESSAGE_COLUMNS)
+    .eq('conversation_id', conversationId)
+    .in('id', messageIds)
+    .eq('deleted_for_everyone', true);
+  if (error) return [];
+  return (data as unknown as Message[]) ?? [];
+}
+
+/**
  * Resolves the message ids to scope a receipt/reaction query to.
  *
  * `fetchReceipts` and `fetchReactions` each used to run this identical query

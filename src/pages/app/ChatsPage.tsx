@@ -178,6 +178,7 @@ export default function ChatsPage() {
     const channel = supabase
       .channel('chats-list')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, schedule)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, schedule)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations' }, schedule)
       .subscribe();
 
@@ -186,6 +187,20 @@ export default function ChatsPage() {
       void supabase.removeChannel(channel);
     };
   }, [load, user]);
+
+  useEffect(() => {
+    const handleResync = () => {
+      if (document.visibilityState === 'visible') {
+        void load(true);
+      }
+    };
+    window.addEventListener('focus', handleResync);
+    document.addEventListener('visibilitychange', handleResync);
+    return () => {
+      window.removeEventListener('focus', handleResync);
+      document.removeEventListener('visibilitychange', handleResync);
+    };
+  }, [load]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
