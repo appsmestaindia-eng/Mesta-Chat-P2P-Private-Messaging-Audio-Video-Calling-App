@@ -129,6 +129,24 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+// ------------------------------------------------- close a deleted message
+// A message deleted for everyone must not stay on the lock screen with its
+// original text. The page asks the worker to close the matching notification.
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type !== 'mesta:close-notification') return;
+  event.waitUntil(
+    (async () => {
+      const all = await self.registration.getNotifications();
+      for (const notification of all) {
+        if (data.messageId && notification.data?.messageId === data.messageId) {
+          notification.close();
+        }
+      }
+    })(),
+  );
+});
+
 // ---------------------------------------------------------------- web push
 self.addEventListener('push', (event) => {
   let data = {};
