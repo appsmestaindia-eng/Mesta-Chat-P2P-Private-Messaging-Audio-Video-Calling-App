@@ -1,4 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { brand } from './email-templates/brand.ts';
+import { renderAuthCodeEmail } from './email-templates/auth.ts';
+import { callResend } from './resend.ts';
 
 export const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -52,51 +55,41 @@ export function passwordProblem(password: string): string | null {
 type DeliveryResult = { delivery: 'email' | 'development'; devCode?: string; warning?: string };
 
 /**
- * Delivers a verification code. Uses Resend when RESEND_API_KEY is configured;
- * otherwise the platform runs in development delivery mode and returns the code
- * to the caller so the flow stays testable without an email provider.
+ * Delivers a one-time code through the platform Resend connection using the
+ * branded Mesta Chat template. When no verified sender is configured the code
+ * is returned to the caller so the flow stays testable without a provider.
  */
 export async function deliverCode(
   email: string,
   code: string,
   subject: string,
   intro: string,
+  heading = subject,
 ): Promise<DeliveryResult> {
-  const apiKey = Deno.env.get('RESEND_API_KEY');
-  const from = Deno.env.get('RESEND_FROM') ?? 'Mesta Chat <onboarding@resend.dev>';
-
-  if (!apiKey) {
+  if (!brand.sender) {
     return {
       delivery: 'development',
       devCode: code,
-      warning: 'Email provider not configured. Add RESEND_API_KEY to enable real delivery.',
+      warning: 'No verified sending domain is configured, so the email was not sent.',
     };
   }
 
-  const html = `
-    <div style="font-family:ui-sans-serif,system-ui,sans-serif;max-width:520px;margin:0 auto;padding:32px;color:#111">
-      <h1 style="font-size:20px;letter-spacing:-0.02em;margin:0 0 8px">Mesta Chat</h1>
-      <p style="color:#555;margin:0 0 24px">${intro}</p>
-      <div style="font-size:34px;letter-spacing:10px;font-weight:600;padding:18px 0;border-top:1px solid #e5e5e5;border-bottom:1px solid #e5e5e5">${code}</div>
-      <p style="color:#777;font-size:13px;margin:24px 0 0">This code expires in 10 minutes. If you did not request it, ignore this email.</p>
-    </div>`;
+  const { html, text } = renderAuthCodeEmail({ heading, intro, code, expiresMinutes: 10 });
 
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ from, to: [email], subject, html }),
+  const result = await callResend('https://api.resend.com/emails', {
+    from: `${brand.name} <${brand.sender}>`,
+    to: [email],
+    subject,
+    html,
+    text,
   });
 
-  if (!res.ok) {
-    const detail = await res.text();
-    console.error('resend delivery failed', res.status, detail.slice(0, 300));
+  if (!result.ok) {
+    console.error(JSON.stringify({ authEmailFailure: { code: result.code, status: result.status } }));
     return {
       delivery: 'development',
       devCode: code,
-      warning: 'Email provider rejected the message. Falling back to development delivery.',
+      warning: 'The email provider rejected the message, so the code was returned instead.',
     };
   }
 

@@ -82,7 +82,8 @@ Deno.serve(async (req) => {
       email,
       code,
       'Reset your Mesta Chat password',
-      'Use this code to set a new password for your Mesta Chat account.',
+      'Enter this code to choose a new password for your Mesta Chat account.',
+      'Reset your password',
     );
 
     await admin.from('security_logs').insert({

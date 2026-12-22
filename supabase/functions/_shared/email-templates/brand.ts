@@ -2,6 +2,9 @@
 export const brand = {
   name: "Mesta Chat",
   url: "https://chat.mesta.in",
+  // Verified Resend sender. Empty until a domain is verified, so sends fail
+  // loudly instead of going out from an unverified address.
+  sender: "",
   colors: {
     page: "#f7f7f9",
     card: "#ffffff",
