@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight, Lock, MessageSquare, Pin, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { ProfilePopup } from '@/components/profile/ProfilePopup';
@@ -74,6 +74,18 @@ export default function ChatsPage() {
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [secretIds, setSecretIds] = useState<string[]>([]);
   const { user } = useAuth();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // `/app?chat=<id>` is the canonical deep-link form. The chat list is the
+  // landing screen, so the redirect happens here rather than in a route of its
+  // own — the user never sees an intermediate screen.
+  useEffect(() => {
+    const chatId = searchParams.get('chat');
+    if (!chatId) return;
+    setSearchParams({}, { replace: true });
+    navigate(`/app/chats/${encodeURIComponent(chatId)}`, { replace: true });
+  }, [searchParams, setSearchParams, navigate]);
 
   useEffect(() => {
     if (!user?.id) return;

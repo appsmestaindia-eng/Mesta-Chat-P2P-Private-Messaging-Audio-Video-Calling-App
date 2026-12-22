@@ -322,7 +322,7 @@ Deno.serve(async (req) => {
         token: row.token,
         title: '',
         body: '',
-        data: { type: 'conversation_read', chatId },
+        data: { type: 'conversation_read', chatId, recipientId: userId },
         channelId: 'mesta_messages',
         priority: 'high',
         ttlSeconds: 3600,
@@ -1136,7 +1136,6 @@ Deno.serve(async (req) => {
           data = {
             type: 'call',
             callId: callId ?? '',
-            groupCallId: groupCallId ?? '',
             chatId: conversationId ?? '',
             callerName: title,
             callerAvatar: actorAvatar ?? '',
@@ -1155,6 +1154,9 @@ Deno.serve(async (req) => {
             isGroup: isGroupChat ? 'true' : 'false',
             isGroupChat: isGroupChat ? 'true' : 'false',
           };
+          // Only a group call has a group call id. A 1:1 call must not carry the
+          // key at all, or the app treats it as a group call.
+          if (groupCallId) data.groupCallId = groupCallId;
         } else {
           data = {
             type: 'message',
@@ -1188,7 +1190,7 @@ Deno.serve(async (req) => {
             priority: 'high',
             // A call that arrives after it stopped ringing is worse than no
             // notification at all, so calls expire quickly.
-            ttlSeconds: isCall ? 60 : 86400,
+            ttlSeconds: isCall ? 30 : 86400,
             tag: copy.tag,
             visibility: redacted || prefs.hide_content_on_lock_screen ? 'private' : 'public',
             sound: isCall ? 'ringtone' : 'default',

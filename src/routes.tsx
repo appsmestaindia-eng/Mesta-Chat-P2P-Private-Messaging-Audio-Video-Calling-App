@@ -13,6 +13,8 @@ import BrandPreviewPage from './pages/app/BrandPreviewPage';
 import SecretChatsPage from './pages/app/SecretChatsPage';
 import ChatsPage from './pages/app/ChatsPage';
 import ChatRoomPage from './pages/app/ChatRoomPage';
+import UserProfilePage from './pages/app/UserProfilePage';
+import ChatLinkRedirect from './pages/ChatLinkRedirect';
 import GroupInvitePage from './pages/app/GroupInvitePage';
 import JoinGroupPage from './pages/app/JoinGroupPage';
 import FindFriendsPage from './pages/app/FindFriendsPage';
@@ -67,6 +69,9 @@ export const publicRoutes: RouteConfig[] = [
     public: true,
   },
   { name: 'Join group', path: '/join/:token', element: <JoinGroupPage />, public: true },
+  // Android and shared links use /chat/:id. Rewriting to /app?chat= keeps the
+  // login guard able to return the user to the same conversation afterwards.
+  { name: 'Chat link', path: '/chat/:conversationId', element: <ChatLinkRedirect />, public: true },
 ];
 
 /** Nested under /app inside AppLayout. */
@@ -82,6 +87,7 @@ export const appRoutes: RouteConfig[] = [
   { name: 'Calls', path: 'calls', element: <CallsPage /> },
   { name: 'Movements', path: 'movements', element: <MovementsPage /> },
   { name: 'Profile', path: 'profile', element: <ProfilePage /> },
+  { name: 'User profile (deep link)', path: 'profile/:userIdOrUsername', element: <UserProfilePage /> },
   { name: 'Settings', path: 'settings', element: <SettingsPage /> },
   { name: 'Brand preview', path: 'brand-preview', element: <BrandPreviewPage /> },
   { name: 'Secret chats', path: 'secret', element: <SecretChatsPage /> },
