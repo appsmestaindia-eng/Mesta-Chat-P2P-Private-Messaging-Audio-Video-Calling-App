@@ -89,7 +89,7 @@ Deno.serve(async (req) => {
   }
 
   const code = String(body.code ?? '').trim();
-  if (!/^\d{8}$/.test(code)) return json({ error: 'Enter the 8-digit code from your email.' }, 400);
+  if (!/^\d{6}$/.test(code)) return json({ error: 'Enter the 6-digit code from your email.' }, 400);
 
   const { data: record } = await admin
     .from('email_verifications')
