@@ -298,6 +298,22 @@ Deno.serve(async (req) => {
     return json({ error: 'Invalid body' }, 400);
   }
 
+  const category: Category = body.category ?? 'message';
+
+  // A public https avatar URL, or null. The client must never receive a
+  // storage path it cannot resolve.
+  const avatarOf = async (id: string | null): Promise<string | null> => {
+    if (!id) return null;
+    const { data } = await admin
+      .from('profiles')
+      .select('avatar_url')
+      .eq('id', id)
+      .maybeSingle();
+    const url = data?.avatar_url ?? null;
+    return url && /^https:\/\//i.test(url) ? url : null;
+  };
+
+
   // The person the notification is *about*. A client may only ever speak for
   // itself; the database names the actor explicitly.
   const actorId: string | null = caller?.id ?? body.actor_id ?? null;
@@ -371,20 +387,6 @@ Deno.serve(async (req) => {
     return data?.display_name || data?.username || 'Someone';
   };
 
-  // A public https avatar URL, or null. The client must never receive a
-  // storage path it cannot resolve.
-  const avatarOf = async (id: string | null): Promise<string | null> => {
-    if (!id) return null;
-    const { data } = await admin
-      .from('profiles')
-      .select('avatar_url')
-      .eq('id', id)
-      .maybeSingle();
-    const url = data?.avatar_url ?? null;
-    return url && /^https:\/\//i.test(url) ? url : null;
-  };
-
-  const category: Category = body.category ?? 'message';
   let callId = body.call_id ?? body.callId ?? null;
 
   let missedCall = false;
@@ -762,7 +764,8 @@ Deno.serve(async (req) => {
   } else if (category === 'test') {
     // A self-addressed probe. It deliberately skips every preference check so
     // the user can confirm the delivery path works before trusting it.
-    recipients = [caller?.id ?? ''];
+    // The database dispatch path has no caller, so it names the target itself.
+    recipients = [caller?.id ?? body.user_id ?? ''];
     eventKey = `test:${Date.now()}`;
     copy = {
       pref: 'messages',
