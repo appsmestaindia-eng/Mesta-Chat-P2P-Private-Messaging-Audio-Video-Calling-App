@@ -64,19 +64,22 @@ export default function ForgotPasswordPage() {
 
     setSubmitting(true);
     try {
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(value, {
-        redirectTo: `${window.location.origin}/auth/confirm`,
+      const { data, error: invokeError } = await supabase.functions.invoke('auth-recovery', {
+        body: { action: 'request', email: value },
       });
 
-      if (resetError) {
-        const message = 'We could not send the recovery code. Please try again.';
+      if (invokeError) {
+        const message =
+          (await readFunctionError(invokeError)) ??
+          'We could not start the recovery. Please try again.';
         setError(message);
         toast.error(message);
         return;
       }
 
+      const payload = data as DeliveryResponse | null;
       setEmail(value);
-      setWarning(null);
+      setWarning(payload?.warning ?? null);
       setStep('reset');
       toast.success('Recovery code sent. Check your inbox.');
     } catch (err) {
@@ -93,8 +96,8 @@ export default function ForgotPasswordPage() {
     event.preventDefault();
     setError(null);
 
-    if (code.length !== 6) {
-      setError('Enter the six-digit code from your email.');
+    if (code.length !== 8) {
+      setError('Enter the eight-digit code from your email.');
       return;
     }
     if (!PASSWORD_RE.test(password)) {
@@ -108,23 +111,14 @@ export default function ForgotPasswordPage() {
 
     setSubmitting(true);
     try {
-      const { error: verifyError } = await supabase.auth.verifyOtp({
-        email,
-        token: code,
-        type: 'recovery',
+      const { error: invokeError } = await supabase.functions.invoke('auth-recovery', {
+        body: { action: 'reset', email, code, password },
       });
 
-      if (verifyError) {
-        const message = 'That code is invalid or has expired. Request a new one and try again.';
-        setError(message);
-        toast.error(message);
-        return;
-      }
-
-      const { error: updateError } = await supabase.auth.updateUser({ password });
-
-      if (updateError) {
-        const message = 'We could not update your password. Please try again.';
+      if (invokeError) {
+        const message =
+          (await readFunctionError(invokeError)) ??
+          'That code could not be used. Request a new one and try again.';
         setError(message);
         toast.error(message);
         return;
@@ -239,19 +233,19 @@ export default function ForgotPasswordPage() {
                 <div className="mt-2">
                   <InputOTP
                     id="recovery-code"
-                    maxLength={6}
+                    maxLength={8}
                     value={code}
                     onChange={setCode}
                     pattern={REGEXP_ONLY_DIGITS}
                     containerClassName="justify-between md:justify-start"
-                    aria-label="Six-digit recovery code"
+                    aria-label="Eight-digit recovery code"
                   >
-                    <InputOTPGroup className="gap-2">
-                      {[0, 1, 2, 3, 4, 5].map((index) => (
+                    <InputOTPGroup className="gap-1.5 md:gap-2">
+                      {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
                         <InputOTPSlot
                           key={index}
                           index={index}
-                          className="h-12 w-9 rounded-md border text-lg font-medium md:h-14 md:w-12"
+                          className="h-12 w-8 rounded-md border text-lg font-medium md:h-14 md:w-11"
                         />
                       ))}
                     </InputOTPGroup>

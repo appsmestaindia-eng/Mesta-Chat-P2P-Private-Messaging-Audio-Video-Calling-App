@@ -102,7 +102,7 @@ Deno.serve(async (req) => {
 
   const code = String(body.code ?? '').trim();
   const password = String(body.password ?? '');
-  if (!/^\d{6}$/.test(code)) return json({ error: 'Enter the 6-digit code from your email.' }, 400);
+  if (!/^\d{8}$/.test(code)) return json({ error: 'Enter the 8-digit code from your email.' }, 400);
   const pwProblem = passwordProblem(password);
   if (pwProblem) return json({ error: pwProblem }, 400);
   if (!profile) return json({ error: 'No account found for this email address.' }, 404);
