@@ -15,6 +15,7 @@ import {
   Menu,
   Moon,
   Sun,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -33,6 +34,7 @@ const NAV = [
   { to: '/admin/settings', label: 'Configuration', icon: SlidersHorizontal, end: false },
   { to: '/admin/firebase', label: 'Firebase (FCM)', icon: Flame, end: false },
   { to: '/admin/deep-links', label: 'Deep Links & App Links', icon: Link2, end: false },
+  { to: '/admin/email', label: 'Email Service', icon: Mail, end: false },
 ];
 
 export function AdminLayout() {

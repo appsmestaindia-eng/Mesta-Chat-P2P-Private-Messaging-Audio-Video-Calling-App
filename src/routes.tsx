@@ -40,6 +40,7 @@ import AdminSettingsPage from './pages/admin/AdminSettingsPage';
 import AdminNotificationsPage from './pages/admin/AdminNotificationsPage';
 import AdminFirebasePage from './pages/admin/AdminFirebasePage';
 import AdminDeepLinksPage from './pages/admin/AdminDeepLinksPage';
+import AdminEmailPage from './pages/admin/AdminEmailPage';
 import NotificationCenterPage from './pages/app/NotificationCenterPage';
 import NativeDiagnosticsPage from './pages/app/NativeDiagnosticsPage';
 
@@ -114,6 +115,7 @@ export const adminRoutes: RouteConfig[] = [
   { name: 'Notifications', path: 'notifications', element: <AdminNotificationsPage /> },
   { name: 'Firebase (FCM)', path: 'firebase', element: <AdminFirebasePage /> },
   { name: 'Deep Links & App Links', path: 'deep-links', element: <AdminDeepLinksPage /> },
+  { name: 'Email Service', path: 'email', element: <AdminEmailPage /> },
 ];
 
 export const routes: RouteConfig[] = [...publicRoutes, ...appRoutes, ...adminRoutes];

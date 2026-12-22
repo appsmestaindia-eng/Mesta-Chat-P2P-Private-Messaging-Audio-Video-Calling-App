@@ -1,0 +1,19 @@
+// Colours and name taken from the app's own theme (--primary 234 32% 51%).
+export const brand = {
+  name: "Mesta Chat",
+  url: "https://chat.mesta.in",
+  colors: {
+    page: "#f7f7f9",
+    card: "#ffffff",
+    text: "#121212",
+    muted: "#6b6b76",
+    border: "#e4e4ea",
+    tint: "#f1f2f9",
+    primary: "#5a63ac",
+    primaryText: "#ffffff",
+  },
+  fonts: {
+    body: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+    heading: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  },
+} as const;
