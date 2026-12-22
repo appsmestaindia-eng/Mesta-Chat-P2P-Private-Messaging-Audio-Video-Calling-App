@@ -27,7 +27,7 @@ export function adminClient() {
 export function generateCode(): string {
   const bytes = new Uint32Array(1);
   crypto.getRandomValues(bytes);
-  return String(bytes[0] % 1_000_000).padStart(6, '0');
+  return String(bytes[0] % 100_000_000).padStart(8, '0');
 }
 
 export async function hashCode(code: string, userId: string): Promise<string> {
@@ -52,7 +52,7 @@ export function passwordProblem(password: string): string | null {
   return null;
 }
 
-type DeliveryResult = { delivery: 'email' | 'development'; devCode?: string; warning?: string };
+type DeliveryResult = { delivery: 'email' | 'failed'; warning?: string };
 
 /**
  * Delivers a one-time code through the platform Resend connection using the
@@ -68,13 +68,12 @@ export async function deliverCode(
 ): Promise<DeliveryResult> {
   if (!brand.sender) {
     return {
-      delivery: 'development',
-      devCode: code,
+      delivery: 'failed',
       warning: 'No verified sending domain is configured, so the email was not sent.',
     };
   }
 
-  const { html, text } = renderAuthCodeEmail({ heading, intro, code, expiresMinutes: 10 });
+  const { html, text } = renderAuthCodeEmail({ heading, intro, code, expiresMinutes: 5 });
 
   const result = await callResend('https://api.resend.com/emails', {
     from: `${brand.name} <${brand.sender}>`,
@@ -87,9 +86,8 @@ export async function deliverCode(
   if (!result.ok) {
     console.error(JSON.stringify({ authEmailFailure: { code: result.code, status: result.status } }));
     return {
-      delivery: 'development',
-      devCode: code,
-      warning: 'The email provider rejected the message, so the code was returned instead.',
+      delivery: 'failed',
+      warning: 'The email provider rejected the message, so the code was not delivered.',
     };
   }
 

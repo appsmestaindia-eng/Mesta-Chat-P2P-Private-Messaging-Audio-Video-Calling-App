@@ -43,60 +43,6 @@ async function readFunctionError(error: unknown): Promise<string | null> {
   return null;
 }
 
-function DevCodeNotice({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  const handleCopy = async () => {
-    if (!navigator.clipboard) {
-      toast.error('Copying is not available in this browser. Select the code manually.');
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      toast.success('Code copied to the clipboard.');
-    } catch {
-      toast.error('Could not copy the code. Select it manually.');
-    }
-  };
-
-  return (
-    <div className="border border-dashed border-accent bg-muted p-4">
-      <p className="ed-meta text-accent">Development delivery</p>
-      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-        No email provider is configured yet, so your code is shown here.
-      </p>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <p className="font-mono text-2xl font-bold tabular-nums tracking-[0.35em]">{code}</p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={handleCopy}
-          className="h-10 shrink-0 px-3"
-        >
-          {copied ? (
-            <>
-              <Check className="h-4 w-4" aria-hidden="true" />
-              Copied
-            </>
-          ) : (
-            <>
-              <Copy className="h-4 w-4" aria-hidden="true" />
-              Copy
-            </>
-          )}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export default function VerifyPage() {
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -106,7 +52,6 @@ export default function VerifyPage() {
   const [email, setEmail] = useState(state?.email ?? '');
   const [emailDraft, setEmailDraft] = useState('');
   const [code, setCode] = useState('');
-  const [devCode, setDevCode] = useState<string | null>(state?.devCode ?? null);
   const [warning, setWarning] = useState<string | null>(state?.warning ?? null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -186,7 +131,6 @@ export default function VerifyPage() {
       }
 
       const payload = data as DeliveryResponse | null;
-      setDevCode(payload?.dev_code ?? null);
       setWarning(payload?.warning ?? null);
       setCode('');
       toast.success('A new code has been sent.');
@@ -293,7 +237,6 @@ export default function VerifyPage() {
                 </form>
               ) : (
                 <form onSubmit={handleVerify} noValidate className="mt-8 space-y-5">
-                  {devCode && <DevCodeNotice code={devCode} />}
 
                   {warning && (
                     <p className="text-xs leading-relaxed text-muted-foreground">{warning}</p>
@@ -304,19 +247,19 @@ export default function VerifyPage() {
                     <div className="mt-2">
                       <InputOTP
                         id="verification-code"
-                        maxLength={6}
+                        maxLength={8}
                         value={code}
                         onChange={setCode}
                         pattern={REGEXP_ONLY_DIGITS}
                         containerClassName="justify-between md:justify-start"
-                        aria-label="Six-digit verification code"
+                        aria-label="Eight-digit verification code"
                       >
-                        <InputOTPGroup className="gap-2">
-                          {[0, 1, 2, 3, 4, 5].map((index) => (
+                        <InputOTPGroup className="gap-1.5 md:gap-2">
+                          {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
                             <InputOTPSlot
                               key={index}
                               index={index}
-                              className="h-12 w-9 rounded-md border text-lg font-medium md:h-14 md:w-12"
+                              className="h-12 w-8 rounded-md border text-lg font-medium md:h-14 md:w-11"
                             />
                           ))}
                         </InputOTPGroup>
