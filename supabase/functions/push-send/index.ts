@@ -53,6 +53,7 @@ type Category =
   | 'story_like'
   | 'call'
   | 'call_end'
+  | 'conversation_read'
   | 'invite'
   | 'ping'
   | 'test';
@@ -300,6 +301,46 @@ Deno.serve(async (req) => {
   // The person the notification is *about*. A client may only ever speak for
   // itself; the database names the actor explicitly.
   const actorId: string | null = caller?.id ?? body.actor_id ?? null;
+  const actorAvatar = await avatarOf(actorId);
+
+  // Read sync. When a user opens a conversation or marks it read, their other
+  // devices clear the badge. This carries no message content by design.
+  if (category === 'conversation_read') {
+    if (!caller) return json({ error: 'Unauthorized' }, 401);
+    const chatId = body.conversation_id ?? body.chatId ?? null;
+    if (!chatId) return json({ error: 'conversation_id is required' }, 400);
+    const { data: ownTokens } = await admin
+      .from('fcm_tokens')
+      .select('id, token')
+      .eq('user_id', caller.id)
+      .is('revoked_at', null);
+    if (!ownTokens?.length) return json({ ok: true, delivered: 0 });
+    const readConfig = await loadFcmConfig(admin);
+    let readDelivered = 0;
+    for (const row of ownTokens) {
+      const message = buildFcmMessage({
+        token: row.token,
+        title: '',
+        body: '',
+        data: { type: 'conversation_read', chatId },
+        channelId: 'mesta_messages',
+        priority: 'high',
+        ttlSeconds: 3600,
+        tag: `read:${chatId}`,
+        visibility: 'private',
+        sound: 'default',
+      });
+      const result = await sendFcm(readConfig, message);
+      if (result.ok) readDelivered += 1;
+      else if (isDeadToken(result.status, result.body)) {
+        await admin
+          .from('fcm_tokens')
+          .update({ revoked_at: new Date().toISOString() })
+          .eq('id', row.id);
+      }
+    }
+    return json({ ok: true, delivered: readDelivered });
+  }
 
   const { data: keys } = await admin
     .from('platform_settings')
@@ -330,9 +371,23 @@ Deno.serve(async (req) => {
     return data?.display_name || data?.username || 'Someone';
   };
 
+  // A public https avatar URL, or null. The client must never receive a
+  // storage path it cannot resolve.
+  const avatarOf = async (id: string | null): Promise<string | null> => {
+    if (!id) return null;
+    const { data } = await admin
+      .from('profiles')
+      .select('avatar_url')
+      .eq('id', id)
+      .maybeSingle();
+    const url = data?.avatar_url ?? null;
+    return url && /^https:\/\//i.test(url) ? url : null;
+  };
+
   const category: Category = body.category ?? 'message';
   let callId = body.call_id ?? body.callId ?? null;
 
+  let missedCall = false;
   let recipients: string[] = [];
   let copy: Copy | null = null;
   let eventKey = '';
@@ -563,6 +618,7 @@ Deno.serve(async (req) => {
     conversationId = callRow.conversation_id;
 
     if (callRow.status === 'missed') {
+      missedCall = true;
       // A missed call is a real notification for the person who did not answer.
       recipients = callRow.callee_id ? [callRow.callee_id] : [];
       eventKey = `call:${callRow.id}:missed`;
@@ -1048,7 +1104,13 @@ Deno.serve(async (req) => {
         // Every value must be a string: FCM rejects a data payload containing
         // numbers or booleans, and the app reads these keys verbatim.
         const pushType =
-          category === 'call_end' ? 'call_ended' : isCall ? 'call' : 'message';
+          category === 'call_end'
+            ? 'call_ended'
+            : isCall
+              ? missedCall
+                ? 'missed_call'
+                : 'call'
+              : 'message';
         const isVideoCall = copy.pref === 'video_calls';
         let data: Record<string, string>;
 
@@ -1061,6 +1123,10 @@ Deno.serve(async (req) => {
             callId: callId ?? '',
             chatId: conversationId ?? '',
             recipientId: userId,
+            callerName: title,
+            callerAvatar: actorAvatar ?? '',
+            callType: isVideoCall ? 'video' : 'audio',
+            isGroupChat: isGroupChat ? 'true' : 'false',
           };
           if (groupCallId) {
             data.groupCallId = groupCallId;
@@ -1072,6 +1138,9 @@ Deno.serve(async (req) => {
             callId: callId ?? '',
             groupCallId: groupCallId ?? '',
             chatId: conversationId ?? '',
+            callerName: title,
+            callerAvatar: actorAvatar ?? '',
+            callType: isVideoCall ? 'video' : 'audio',
             title,
             body: isGroupChat
               ? isVideoCall
@@ -1084,6 +1153,7 @@ Deno.serve(async (req) => {
             senderId: actorId ?? '',
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
+            isGroupChat: isGroupChat ? 'true' : 'false',
           };
         } else {
           data = {
@@ -1094,7 +1164,11 @@ Deno.serve(async (req) => {
             senderId: actorId ?? '',
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
+            isGroupChat: isGroupChat ? 'true' : 'false',
             secret: 'false',
+            senderAvatar: actorAvatar ?? '',
+            showPreview: prefs.hide_content_on_lock_screen ? 'false' : 'true',
+            showSender: prefs.hide_content_on_lock_screen ? 'false' : 'true',
             url: copy.url,
             category: copy.pref,
             messageId: messageId ?? '',
@@ -1114,7 +1188,7 @@ Deno.serve(async (req) => {
             priority: 'high',
             // A call that arrives after it stopped ringing is worse than no
             // notification at all, so calls expire quickly.
-            ttlSeconds: isCall ? 60 : 3600,
+            ttlSeconds: isCall ? 60 : 86400,
             tag: copy.tag,
             visibility: redacted || prefs.hide_content_on_lock_screen ? 'private' : 'public',
             sound: isCall ? 'ringtone' : 'default',

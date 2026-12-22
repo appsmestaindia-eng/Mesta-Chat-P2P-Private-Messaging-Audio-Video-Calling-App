@@ -157,6 +157,20 @@ export default function CallsPage() {
     void load();
   }, [load]);
 
+  // A call that rang, was missed or ended while the app was in the background
+  // must be reflected when the user comes back, without a manual refresh.
+  useEffect(() => {
+    const resync = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', resync);
+    window.addEventListener('focus', resync);
+    return () => {
+      document.removeEventListener('visibilitychange', resync);
+      window.removeEventListener('focus', resync);
+    };
+  }, [load]);
+
   const summaryById = useMemo(() => {
     const map = new Map<string, ConversationSummary>();
     summaries.forEach((summary) => map.set(summary.id, summary));

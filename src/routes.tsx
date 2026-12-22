@@ -73,6 +73,9 @@ export const publicRoutes: RouteConfig[] = [
 export const appRoutes: RouteConfig[] = [
   { name: 'Chats', path: '', element: <ChatsPage /> },
   { name: 'Chat room', path: 'chats/:conversationId', element: <ChatRoomPage /> },
+  // Deep-link alias. Android and shared links use the singular form; it opens
+  // the same screen without changing any existing navigation.
+  { name: 'Chat room (deep link)', path: 'chat/:conversationId', element: <ChatRoomPage /> },
   { name: 'Group invite', path: 'chats/:conversationId/invite', element: <GroupInvitePage /> },
   { name: 'Find friends', path: 'find', element: <FindFriendsPage /> },
   { name: 'Share to chat', path: 'share', element: <ShareTargetPage /> },
