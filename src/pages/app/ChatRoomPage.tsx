@@ -81,6 +81,7 @@ import {
   fetchPinnedMessages,
   fetchReactions,
   fetchReceipts,
+  fetchTombstonedMessages,
   type MemberRow,
   markConversationRead,
   type PinnedMessage,
@@ -484,9 +485,14 @@ export default function ChatRoomPage() {
       const knownIds = cachedMessages.length ? cachedMessages.map((m) => m.id) : undefined;
 
       const deltaPromise = fetchMessages(conversationId, since ? { since } : {});
+      // When opening from a warm cache, also reconcile tombstoned messages among cached IDs
+      // so any deletions that occurred while offline or on another screen are applied immediately.
+      const tombstonesPromise = knownIds && knownIds.length > 0
+        ? fetchTombstonedMessages(conversationId, knownIds)
+        : Promise.resolve([]);
       const receiptsPromise = fetchReceipts(conversationId, knownIds);
       const reactionsPromise = fetchReactions(conversationId, knownIds);
-      requests += knownIds ? 3 : 5;
+      requests += knownIds ? 4 : 5;
 
       // Always revalidate the conversation row. It carries mutable settings —
       // the disappearing timer, title and avatar — that the cache cannot be
@@ -504,14 +510,28 @@ export default function ChatRoomPage() {
           })
         : Promise.resolve(null);
 
-      const [delta, receiptRows, reactionRows, conv, memberRows] = await Promise.all([
+      const [delta, tombstones, receiptRows, reactionRows, conv, memberRows] = await Promise.all([
         deltaPromise,
+        tombstonesPromise,
         receiptsPromise,
         reactionsPromise,
         conversationPromise,
         membersPromise,
       ]);
       if (!isCurrent()) return;
+
+      // Immediately reconcile any tombstoned messages in state and write to IndexedDB cache
+      if (tombstones.length > 0) {
+        const tombstoneMap = new Map(tombstones.map((t) => [t.id, t]));
+        setMessages((prev) =>
+          prev.map((msg) => {
+            const tomb = tombstoneMap.get(msg.id);
+            return tomb ? { ...msg, ...tomb } : msg;
+          })
+        );
+        void writeMessages(accountId, conversationId, tombstones);
+        tombstones.forEach((t) => closeMessageNotification(t.id));
+      }
 
       setReceipts(receiptRows);
       setReactions(reactionRows);
@@ -915,16 +935,19 @@ export default function ChatRoomPage() {
 
   useEffect(() => {
     if (!conversationId) return;
-    const markRead = () => {
+    const markReadAndResync = () => {
       if (document.visibilityState !== 'visible') return;
       void handleMarkConversationRead(conversationId);
       void handleAcknowledgeDelivery(conversationId);
+      // Revalidate when user returns to app/tab so any deletions or updates
+      // that happened while backgrounded are caught.
+      void loadRef.current();
     };
-    window.addEventListener('focus', markRead);
-    document.addEventListener('visibilitychange', markRead);
+    window.addEventListener('focus', markReadAndResync);
+    document.addEventListener('visibilitychange', markReadAndResync);
     return () => {
-      window.removeEventListener('focus', markRead);
-      document.removeEventListener('visibilitychange', markRead);
+      window.removeEventListener('focus', markReadAndResync);
+      document.removeEventListener('visibilitychange', markReadAndResync);
     };
   }, [conversationId, handleAcknowledgeDelivery, handleMarkConversationRead]);
 
