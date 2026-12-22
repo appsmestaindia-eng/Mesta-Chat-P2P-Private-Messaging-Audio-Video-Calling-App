@@ -121,6 +121,21 @@ Deno.serve(async (req) => {
     Object.entries(meta).filter(([, value]) => value !== null),
   );
 
+  // One row per user+device. FCM rotates a token whenever the app is
+  // reinstalled or the token is invalidated, so the same install can present a
+  // new token while its old row is still live. Retiring the superseded rows
+  // keeps the table at one row per install instead of growing a row per token.
+  const retireSiblings = async (keepToken: string) => {
+    if (!provided.device_id) return;
+    await admin
+      .from('fcm_tokens')
+      .update({ revoked_at: now })
+      .eq('user_id', userId)
+      .eq('device_id', provided.device_id)
+      .neq('token', keepToken)
+      .is('revoked_at', null);
+  };
+
   const { data: existing } = await admin
     .from('fcm_tokens')
     .select('id, user_id')
@@ -137,7 +152,31 @@ Deno.serve(async (req) => {
       .update({ ...base, ...provided })
       .eq('id', existing.id);
     if (error) return json({ error: error.message }, 500);
+    await retireSiblings(token);
     return json({ ok: true, created: false, reassigned: existing.user_id !== userId });
+  }
+
+  // Same install, new token: move the existing row rather than inserting a
+  // second one for a device that is already registered.
+  if (provided.device_id) {
+    const { data: sameDevice } = await admin
+      .from('fcm_tokens')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('device_id', provided.device_id)
+      .is('revoked_at', null)
+      .order('last_seen_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (sameDevice) {
+      const { error } = await admin
+        .from('fcm_tokens')
+        .update({ ...base, ...provided })
+        .eq('id', sameDevice.id);
+      if (error) return json({ error: error.message }, 500);
+      await retireSiblings(token);
+      return json({ ok: true, created: false, rotated: true });
+    }
   }
 
   const { error } = await admin.from('fcm_tokens').insert({ ...base, ...meta });
@@ -153,5 +192,6 @@ Deno.serve(async (req) => {
     }
     return json({ error: error.message }, 500);
   }
+  await retireSiblings(token);
   return json({ ok: true, created: true });
 });
