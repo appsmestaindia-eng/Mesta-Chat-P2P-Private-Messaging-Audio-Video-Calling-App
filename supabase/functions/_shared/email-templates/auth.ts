@@ -44,6 +44,8 @@ export function renderAuthCodeEmail(input: AuthCodeEmailInput): { html: string; 
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:${colors.card};border:1px solid ${colors.border};border-radius:12px;">
         <tr>
           <td style="padding:32px 32px 0 32px;font-family:${fonts.heading};">
+            <img src="${brand.logoUrl}" width="40" height="40" alt="${brand.name}" style="display:block;width:40px;height:40px;border:0;outline:none;text-decoration:none;" />
+            <div style="height:12px;line-height:12px;font-size:0;">&nbsp;</div>
             <span style="font-size:15px;font-weight:700;letter-spacing:-0.01em;color:${colors.primary};">${brand.name}</span>
           </td>
         </tr>
