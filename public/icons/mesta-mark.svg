@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080" role="img" aria-label="Mesta">
+  <title>Mesta</title>
+  <g fill="none" stroke="#5B5FC7" stroke-width="56" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M250 486V300a290 290 0 0 1 580 0v186" />
+    <rect x="168" y="486" width="744" height="470" rx="34" />
+    <path d="M250 486 540 726 830 486" />
+    <path d="M392 712 540 958 688 712" />
+  </g>
+</svg>

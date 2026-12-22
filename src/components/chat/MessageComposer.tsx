@@ -1,0 +1,854 @@
+import { playRecordCancel, playRecordStart, playRecordStop } from '@/lib/sounds';
+import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import {
+  Clock,
+  Loader2,
+  Lock,
+  Mic,
+  Paperclip,
+  Send,
+  Smile,
+  Square,
+  X,
+  Pause,
+  Play,
+  Trash2,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Textarea } from '@/components/ui/textarea';
+import { toast } from 'sonner';
+import { enqueue } from '@/lib/outbox';
+import { encryptMessage } from '@/lib/e2ee';
+import { createScheduledMessage } from '@/services/scheduledMessages';
+import { ScheduleMessageDialog } from './ScheduleMessageDialog';
+import { sendMessage } from '@/services/api';
+import { scheduleMessage } from '@/services/chatTools';
+import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
+import { uploadEncryptedMedia } from '@/services/storage';
+import { fetchDirectPeer } from '@/services/api';
+import { isOnline, waitForOnline } from '@/lib/presence';
+import { DIRECT_LIMIT } from '@/lib/p2pTransfer';
+import type { TypingKind } from '@/lib/typing';
+import DirectTransferDialog from '@/components/chat/DirectTransferDialog';
+import { cn } from '@/lib/utils';
+import type { Message, MessageType } from '@/types/types';
+import type { ReplyPreview } from './MessageBubble';
+
+const QUICK_EMOJI = ['😀', '😂', '🥰', '😍', '😎', '🤔', '😢', '😮', '👍', '🙏', '🔥', '🎉', '❤️', '✨', '💯', '👀', '☕', '🌙'];
+
+const MAX_RECORDING_SECONDS = 120;
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+const MEDIA_RETENTION_DAYS = 7;
+
+interface MessageComposerProps {
+  conversationId: string;
+  userId: string;
+  keyAvailable: boolean;
+  replyTo: ReplyPreview | null;
+  onCancelReply: () => void;
+  onOptimistic: (message: Message) => void;
+  onSent: (message: Message, tempId?: string) => void;
+  onSendFailed: (tempId: string) => void;
+  /** Set when the user arrived from a notification Reply action. */
+  autoFocus?: boolean;
+}
+
+function formatDuration(total: number): string {
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+}
+
+export function MessageComposer({
+  conversationId,
+  userId,
+  keyAvailable,
+  replyTo,
+  onCancelReply,
+  onOptimistic,
+  onSent,
+  onSendFailed,
+  autoFocus = false,
+}: MessageComposerProps) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressFired = useRef(false);
+
+  const clearLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+
+  const startLongPress = () => {
+    longPressFired.current = false;
+    clearLongPress();
+    longPressTimer.current = window.setTimeout(() => {
+      longPressFired.current = true;
+      setScheduleOpen(true);
+      if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate?.(10);
+    }, 500);
+  };
+
+  const handleSendClick = () => {
+    // A long press already opened the scheduler; do not also send.
+    if (longPressFired.current) {
+      longPressFired.current = false;
+      return;
+    }
+    void sendText();
+  };
+  const [uploading, setUploading] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [pendingVoice, setPendingVoice] = useState<{ file: File; url: string; duration: number } | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [caption, setCaption] = useState('');
+  const [directFiles, setDirectFiles] = useState<File[]>([]);
+  const [directPeerId, setDirectPeerId] = useState<string | null>(null);
+  const [pendingMedia, setPendingMedia] = useState<{
+    file: File;
+    url: string;
+    type: MessageType;
+  } | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [seconds, setSeconds] = useState(0);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const secondsRef = useRef(0);
+  const cancelledRef = useRef(false);
+
+  // Arriving from a notification Reply action: put the caret in the composer so
+  // the user can type immediately instead of hunting for the input.
+  useEffect(() => {
+    if (!autoFocus) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    const timer = window.setTimeout(() => el.focus(), 120);
+    return () => window.clearTimeout(timer);
+  }, [autoFocus]);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [text]);
+
+  useEffect(() => {
+    if (replyTo) textareaRef.current?.focus();
+  }, [replyTo]);
+
+  const cleanupRecorder = () => {
+    if (timerRef.current) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    recorderRef.current = null;
+    setRecording(false);
+    setSeconds(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      cancelledRef.current = true;
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
+
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState('');
+
+  const sendText = async () => {
+    const body = text.trim();
+    if (!body || !keyAvailable || !userId) return;
+
+    // Paint the bubble first. Encryption and the network round trip happen after
+    // the message is already on screen, so the composer never feels blocked.
+    const messageId = crypto.randomUUID();
+    const tempId = `temp-${messageId}`;
+    const replyId = replyTo?.id ?? null;
+    onOptimistic({
+      id: tempId,
+      conversation_id: conversationId,
+      sender_id: userId,
+      ciphertext: body,
+      iv: '',
+      msg_type: 'text',
+      media_path: null,
+      media_meta: null,
+      reply_to_id: replyId,
+      created_at: new Date().toISOString(),
+      expires_at: null,
+      deleted_for_everyone: false,
+      edited_at: null,
+      optimistic_plaintext: body,
+    } as unknown as Message);
+    setText('');
+    onCancelReply();
+    setSending(true);
+
+    let encrypted: { ciphertext: string; iv: string } | null = null;
+    try {
+      encrypted = await encryptMessage(conversationId, body);
+      const row = await sendMessage({
+        id: messageId,
+        conversation_id: conversationId,
+        ciphertext: encrypted.ciphertext,
+        iv: encrypted.iv,
+        msg_type: 'text',
+        reply_to_id: replyId,
+        preview_text: body,
+      });
+      onSent(row, tempId);
+    } catch (err) {
+      if (encrypted) {
+        // Encryption succeeded, delivery did not. Keep the bubble on screen and
+        // hand the ciphertext to the outbox so it survives a reload and retries.
+        await enqueue({
+          id: messageId,
+          temp_id: tempId,
+          conversation_id: conversationId,
+          ciphertext: encrypted.ciphertext,
+          iv: encrypted.iv,
+          msg_type: 'text',
+          media_path: null,
+          media_meta: null,
+          reply_to_id: replyId,
+          created_at: new Date().toISOString(),
+        }).catch(() => undefined);
+        toast.message('Message queued — it will send when you are back online.');
+      } else {
+        onSendFailed(tempId);
+        toast.error(err instanceof Error ? err.message : 'Message could not be sent.');
+      }
+    } finally {
+      setSending(false);
+    }
+  };
+
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    let enterToSend = true;
+    try {
+      enterToSend = localStorage.getItem('mesta:enter-to-send') !== 'false';
+    } catch {
+      enterToSend = true;
+    }
+    if (!enterToSend) return;
+    event.preventDefault();
+    void sendText();
+  };
+
+  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (!picked.length) return;
+
+    // Tell the other side what is being sent instead of leaving them on a
+    // generic "typing" indicator while the file uploads.
+    const first = picked[0];
+    const attachKind: TypingKind = first.type.startsWith('image/')
+      ? 'photo'
+      : first.type.startsWith('video/')
+        ? 'video'
+        : 'document';
+    window.dispatchEvent(new CustomEvent('mesta:attaching', { detail: attachKind }));
+
+    if (!keyAvailable || !userId) {
+      toast.error('Waiting for the encryption key on this device.');
+      return;
+    }
+    if (picked.some((f) => f.size > DIRECT_LIMIT)) {
+      toast.error('Direct transfer supports files up to 2 GB.');
+      return;
+    }
+
+    // Above the storage limit: never upload, always go peer-to-peer. Everything
+    // over the limit is queued and transferred one file after another.
+    const large = picked.filter((f) => f.size > MAX_UPLOAD_BYTES);
+    const small = picked.filter((f) => f.size <= MAX_UPLOAD_BYTES);
+
+    if (large.length) {
+      const { peerId } = await fetchDirectPeer(conversationId, userId);
+      if (!peerId) {
+        toast.error('Direct transfer needs a one-to-one conversation.');
+        return;
+      }
+      // Presence is the only source of truth for "online" — the same channel
+      // the chat header reads. A peer who is reconnecting after a network
+      // change appears within a second or two, so give them a moment instead
+      // of failing on the first read.
+      if (!isOnline(peerId)) {
+        const waiting = toast.loading('Waiting for the recipient to come online…');
+        const arrived = await waitForOnline(peerId, 6000);
+        toast.dismiss(waiting);
+        if (!arrived) {
+          toast.error(
+            'Recipient is currently offline. Both users must be online for secure direct transfer.',
+          );
+          return;
+        }
+      }
+      setDirectPeerId(peerId);
+      setDirectFiles(large);
+    }
+
+    if (small.length === 1) {
+      const file = small[0];
+      const msgType: MessageType = file.type.startsWith('image/')
+        ? 'image'
+        : file.type.startsWith('video/')
+          ? 'video'
+          : 'document';
+      setCaption(text);
+      setPendingMedia({ file, url: URL.createObjectURL(file), type: msgType });
+    } else if (small.length > 1) {
+      void sendMany(small);
+    }
+  };
+
+  const discardMedia = () => {
+    setPendingMedia((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
+  const uploadAndSend = async (file: File, type: MessageType, captionText: string) => {
+    if (!userId) throw new Error('Not signed in.');
+    const { path, meta } = await uploadEncryptedMedia(conversationId, userId, file);
+    const { ciphertext, iv } = await encryptMessage(conversationId, captionText);
+    const row = await sendMessage({
+      conversation_id: conversationId,
+      ciphertext,
+      iv,
+      msg_type: type,
+      media_path: path,
+      media_meta: meta,
+      reply_to_id: replyTo?.id ?? null,
+    });
+    onSent(row);
+    return row;
+  };
+
+  // Several small files picked at once: upload them in order so the thread
+  // keeps the order the user selected.
+  const sendMany = async (files: File[]) => {
+    setUploading(true);
+    let sent = 0;
+    try {
+      for (const file of files) {
+        const type: MessageType = file.type.startsWith('image/')
+          ? 'image'
+          : file.type.startsWith('video/')
+            ? 'video'
+            : 'document';
+        await uploadAndSend(file, type, '');
+        sent += 1;
+      }
+      toast.success(`${sent} files sent.`);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : 'Attachments could not be sent.';
+      toast.error(sent > 0 ? `${sent} of ${files.length} files sent. ${reason}` : reason);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const sendMedia = async () => {
+    if (!pendingMedia || !userId) return;
+    setUploading(true);
+    try {
+      await uploadAndSend(pendingMedia.file, pendingMedia.type, caption.trim());
+      setText('');
+      onCancelReply();
+      discardMedia();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Attachment could not be sent.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const finishRecording = (mimeType: string) => {
+    const duration = secondsRef.current;
+    const chunks = chunksRef.current;
+    chunksRef.current = [];
+    cleanupRecorder();
+    if (cancelledRef.current || !chunks.length) return;
+
+    const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+    const extension = mimeType.includes('mp4') ? 'm4a' : 'webm';
+    const file = new File([blob], `voice-${Date.now()}.${extension}`, {
+      type: blob.type || 'audio/webm',
+    });
+
+    window.dispatchEvent(new CustomEvent('mesta:recording', { detail: false }));
+    playRecordStop();
+    setPendingVoice({ file, url: URL.createObjectURL(blob), duration });
+  };
+
+  const discardVoice = () => {
+    setPendingVoice((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+    setPreviewPlaying(false);
+  };
+
+  const togglePreview = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (previewPlaying) {
+      audio.pause();
+      setPreviewPlaying(false);
+      return;
+    }
+    void audio.play();
+    setPreviewPlaying(true);
+  };
+
+  const sendVoice = async () => {
+    if (!pendingVoice) return;
+    setUploading(true);
+    try {
+      const { path, meta } = await uploadEncryptedMedia(conversationId, userId, pendingVoice.file, {
+        duration: pendingVoice.duration,
+      });
+      const { ciphertext, iv } = await encryptMessage(conversationId, '');
+      const row = await sendMessage({
+        conversation_id: conversationId,
+        ciphertext,
+        iv,
+        msg_type: 'voice',
+        media_path: path,
+        media_meta: meta,
+        reply_to_id: replyTo?.id ?? null,
+      });
+      onSent(row);
+      onCancelReply();
+      discardVoice();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Voice message could not be sent.');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const stopRecording = () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
+  };
+
+  const startRecording = async () => {
+    if (!keyAvailable || !userId) {
+      toast.error('Waiting for the encryption key on this device.');
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      toast.error('Voice recording is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      cancelledRef.current = false;
+      secondsRef.current = 0;
+      setSeconds(0);
+
+      const recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        finishRecording(recorder.mimeType);
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setRecording(true);
+      window.dispatchEvent(new CustomEvent('mesta:recording', { detail: true }));
+      playRecordStart();
+
+      timerRef.current = window.setInterval(() => {
+        secondsRef.current += 1;
+        setSeconds(secondsRef.current);
+        if (secondsRef.current >= MAX_RECORDING_SECONDS) stopRecording();
+      }, 1000);
+    } catch {
+      toast.error('Microphone access was denied.');
+      cleanupRecorder();
+    }
+  };
+
+  const cancelRecording = () => {
+    window.dispatchEvent(new CustomEvent('mesta:recording', { detail: false }));
+    playRecordCancel();
+    cancelledRef.current = true;
+    stopRecording();
+    cleanupRecorder();
+  };
+
+  const insertEmoji = (emoji: string) => {
+    setText((prev) => `${prev}${emoji}`);
+    setEmojiOpen(false);
+    textareaRef.current?.focus();
+  };
+
+  const busy = sending || uploading;
+  const canSend = keyAvailable && text.trim().length > 0 && !busy;
+
+  return (
+    <>
+    <div className="shrink-0 border-t border-border bg-background pb-[var(--inset-bottom)]">
+      {!keyAvailable && (
+        <div className="flex items-start gap-2 border-b border-border bg-muted px-4 py-2.5 md:px-6">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-accent" />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            <span className="font-semibold text-foreground">Encryption key not on this device.</span>{' '}
+            Open this chat on another signed-in device so it can share the key with this browser.
+          </p>
+        </div>
+      )}
+
+      {replyTo && (
+        <div className="flex items-center gap-2 border-b border-border bg-muted px-4 py-2 md:px-6">
+          <div className="min-w-0 flex-1 border-l-2 border-accent pl-2">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-accent">
+              Replying to {replyTo.senderName}
+            </p>
+            <p className="truncate text-xs text-muted-foreground">
+              {replyTo.text ?? 'Encrypted message'}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-9 w-9 shrink-0"
+            onClick={onCancelReply}
+            aria-label="Cancel reply"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+
+      {pendingMedia && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-foreground/80 p-4">
+          <div className="w-full max-w-lg overflow-hidden rounded-lg border border-border bg-card shadow-lg">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <p className="text-sm font-semibold">Send attachment</p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={discardMedia}
+                aria-label="Close preview"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="max-h-[60vh] overflow-y-auto bg-muted p-3">
+              {pendingMedia.type === 'image' ? (
+                <img
+                  src={pendingMedia.url}
+                  alt="Attachment preview"
+                  className="mx-auto max-h-[52vh] w-auto rounded-md object-contain"
+                />
+              ) : pendingMedia.type === 'video' ? (
+                <video
+                  src={pendingMedia.url}
+                  controls
+                  playsInline
+                  className="mx-auto max-h-[52vh] w-full rounded-md bg-foreground"
+                />
+              ) : (
+                <div className="flex items-center gap-3 rounded-md bg-card p-4">
+                  <Paperclip className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">{pendingMedia.file.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {Math.max(1, Math.round(pendingMedia.file.size / 1024))} KB
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="border-t border-border px-4 py-3">
+              <Textarea
+                value={caption}
+                onChange={(event) => setCaption(event.target.value)}
+                placeholder="Add a caption…"
+                rows={2}
+                className="mb-3 min-h-11 resize-none bg-card px-3 py-2 text-sm"
+              />
+              <div className="flex items-center justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={discardMedia} disabled={uploading}>
+                Discard
+              </Button>
+              <Button type="button" onClick={() => void sendMedia()} disabled={uploading}>
+                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                Send
+              </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingVoice && (
+        <audio ref={audioRef} src={pendingVoice.url} onEnded={() => setPreviewPlaying(false)} />
+      )}
+
+      {(recording || pendingVoice) && (
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-secondary px-4 py-2.5 md:px-6">
+          {text.trim().length > 0 && !recording && (
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="h-12 w-12 shrink-0 rounded-full"
+            onClick={() => setScheduleOpen(true)}
+            disabled={!keyAvailable || busy}
+            aria-label="Schedule message"
+          >
+            <Clock className="h-5 w-5" />
+          </Button>
+        )}
+
+        {recording ? (
+            <>
+              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-accent" />
+              <span className="text-sm font-medium tabular-nums">{formatDuration(seconds)}</span>
+              <span className="ed-meta">Recording voice message</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="ml-auto h-9 gap-1.5"
+                onClick={cancelRecording}
+              >
+                <X className="h-4 w-4" />
+                Cancel
+              </Button>
+            </>
+          ) : pendingVoice ? (
+            <>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9 shrink-0"
+                onClick={togglePreview}
+                aria-label={previewPlaying ? 'Pause preview' : 'Play preview'}
+              >
+                {previewPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              </Button>
+              <span className="text-sm font-medium tabular-nums">
+                {formatDuration(pendingVoice.duration)}
+              </span>
+              <span className="ed-meta">Voice message ready</span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-9 gap-1.5"
+                  onClick={discardVoice}
+                  disabled={uploading}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Discard
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-9 gap-1.5"
+                  onClick={() => void sendVoice()}
+                  disabled={uploading}
+                >
+                  {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  Send
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
+
+      <div className="mx-auto flex w-full max-w-3xl items-end gap-1.5 px-3 py-2 md:gap-2 md:px-6">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt,.csv"
+          multiple
+          className="hidden"
+          onChange={(event) => void handleFile(event)}
+        />
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-11 w-11 shrink-0"
+          onClick={() => fileRef.current?.click()}
+          disabled={!keyAvailable || busy || recording}
+          aria-label="Attach a file"
+        >
+          {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Paperclip className="h-5 w-5" />}
+        </Button>
+
+        <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="hidden h-11 w-11 shrink-0 sm:flex"
+              disabled={recording}
+              aria-label="Insert emoji"
+            >
+              <Smile className="h-5 w-5" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-64 p-2">
+            <div className="grid grid-cols-6 gap-1">
+              {QUICK_EMOJI.map((emoji) => (
+                <button
+                  key={emoji}
+                  type="button"
+                  onClick={() => insertEmoji(emoji)}
+                  className="flex h-9 items-center justify-center rounded-md text-lg transition-colors hover:bg-muted"
+                  aria-label={`Insert ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </PopoverContent>
+        </Popover>
+
+        <Textarea
+          ref={textareaRef}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={keyAvailable ? 'Write a message…' : 'Waiting for the encryption key…'}
+          rows={1}
+          disabled={recording}
+          className={cn(
+            'min-h-11 flex-1 resize-none border-input bg-card px-3 py-2.5 text-sm leading-relaxed',
+            'max-h-[132px] focus-visible:ring-1 focus-visible:ring-ring',
+          )}
+        />
+
+        {recording ? (
+          <Button
+            type="button"
+            size="icon"
+            className="h-12 w-12 shrink-0 rounded-full"
+            onClick={stopRecording}
+            aria-label="Stop and send voice message"
+          >
+            <Square className="h-4 w-4" />
+          </Button>
+        ) : text.trim().length > 0 ? (
+          <Button
+            type="button"
+            size="icon"
+            className="h-12 w-12 shrink-0 rounded-full"
+            onClick={handleSendClick}
+            onPointerDown={startLongPress}
+            onPointerUp={clearLongPress}
+            onPointerLeave={clearLongPress}
+            onPointerCancel={clearLongPress}
+            onContextMenu={(event) => event.preventDefault()}
+            disabled={!canSend}
+            aria-label="Send message. Long press to schedule."
+          >
+            {sending ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <MestaSendIcon className="h-5 w-5 transition-transform duration-150 active:scale-90" />
+            )}
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="icon"
+            className="h-12 w-12 shrink-0 rounded-full"
+            onClick={() => void startRecording()}
+            disabled={!keyAvailable || busy}
+            aria-label="Record a voice message"
+          >
+            <Mic className="h-5 w-5" />
+          </Button>
+        )}
+      </div>
+
+      <ScheduleMessageDialog
+        open={scheduleOpen}
+        onOpenChange={setScheduleOpen}
+        preview={text}
+        onConfirm={async (when) => {
+          const body = text.trim();
+          if (!body) return;
+          const { ciphertext, iv } = await encryptMessage(conversationId, body);
+          await createScheduledMessage({
+            conversationId,
+            senderId: userId,
+            ciphertext,
+            iv,
+            scheduledFor: when,
+          });
+          setText('');
+          onCancelReply();
+          toast.success('Message scheduled.');
+        }}
+      />
+
+      <DirectTransferDialog
+        open={directFiles.length > 0 && Boolean(directPeerId)}
+        onOpenChange={(next) => {
+          if (!next) {
+            setDirectFiles([]);
+            setDirectPeerId(null);
+          }
+        }}
+        role="sender"
+        conversationId={conversationId}
+        userId={userId}
+        peerId={directPeerId ?? ''}
+        files={directFiles}
+      />
+    </div>
+
+    </>
+  );
+}
