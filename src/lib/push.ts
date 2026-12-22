@@ -233,3 +233,15 @@ export async function notifyCategory(
     console.warn('[push] category delivery threw', error instanceof Error ? error.message : error);
   }
 }
+
+/**
+ * Ask the service worker to close the notification for a message that was
+ * deleted for everyone, so the original text does not linger on the lock
+ * screen after the message itself is gone.
+ */
+export function closeMessageNotification(messageId: string): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  const worker = navigator.serviceWorker.controller;
+  if (!worker) return;
+  worker.postMessage({ type: 'mesta:close-notification', messageId });
+}

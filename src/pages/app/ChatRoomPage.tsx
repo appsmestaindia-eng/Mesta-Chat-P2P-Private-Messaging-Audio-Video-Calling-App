@@ -53,6 +53,7 @@ import { flushOutbox, onOutboxSent } from '@/lib/outbox';
 import { consumeSwitchElapsed, recordChatOpen } from '@/lib/perf';
 import { ReactionPulseTracker } from '@/lib/reactionPulse';
 import { playIncomingMessage } from '@/lib/sounds';
+import { closeMessageNotification } from '@/lib/push';
 import {
   createTypingChannel,
   sendTyping,
@@ -680,6 +681,7 @@ export default function ChatRoomPage() {
           if (user?.id) void writeMessages(user.id, conversationId, [row]);
           if (row.deleted_for_everyone) {
             hiddenIdsRef.current.delete(row.id);
+            closeMessageNotification(row.id);
           } else {
             void decryptRows([row]);
           }
@@ -873,6 +875,7 @@ export default function ChatRoomPage() {
             prev.map((item) => (item.id === tombstone.id ? { ...item, ...tombstone } : item)),
           );
           if (user?.id) void writeMessages(user.id, conversationId, [tombstone]);
+          closeMessageNotification(tombstone.id);
         })();
       })
       .on(

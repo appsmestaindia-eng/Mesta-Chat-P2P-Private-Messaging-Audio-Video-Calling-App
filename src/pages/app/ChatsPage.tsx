@@ -236,6 +236,9 @@ export default function ChatsPage() {
 
   const previewFor = (summary: ConversationSummary): string => {
     if (!summary.last_type) return 'No messages yet';
+    // A tombstone keeps its type but has its ciphertext wiped, so an empty
+    // ciphertext is the signal that the last message was deleted for everyone.
+    if (summary.last_ciphertext === '') return 'This message was deleted';
     if (summary.last_type !== 'text') return TYPE_PREVIEW[summary.last_type];
     const text = previews[summary.id];
     return text && text.trim().length > 0 ? text : 'Encrypted message';
