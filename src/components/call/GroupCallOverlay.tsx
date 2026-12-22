@@ -469,12 +469,15 @@ export default function GroupCallOverlay() {
   // one floating preview that swaps on tap. Larger groups keep the grid.
   // Every participant as a grid tile. The local self is included: in a grid it
   // is a normal cell, which is what stops it appearing twice.
+  const hasLiveVideo = (stream: MediaStream | null | undefined): boolean =>
+    Boolean(stream?.getVideoTracks().some((track) => track.readyState === 'live'));
+
   const gridParticipants: GridParticipant[] = participants.map((p) => ({
     id: p.userId,
     name: p.displayName,
     avatarUrl: avatarUrl(p.avatarUrl, 240),
     stream: p.stream,
-    cameraOn: p.videoEnabled,
+    cameraOn: p.videoEnabled || hasLiveVideo(p.stream),
     micOn: p.audioEnabled,
     speaking: p.speaking,
     reconnecting: p.status === 'reconnecting',
@@ -488,7 +491,7 @@ export default function GroupCallOverlay() {
           name: p.displayName,
           avatarUrl: avatarUrl(p.avatarUrl, 160),
           stream: p.stream,
-          cameraOff: !p.videoEnabled,
+          cameraOff: !p.videoEnabled && !hasLiveVideo(p.stream),
           muted: mutedPeers.has(p.userId),
           speaking: p.speaking,
           reconnecting: p.status === 'reconnecting',
@@ -542,7 +545,8 @@ export default function GroupCallOverlay() {
 
       <div className="min-h-0 flex-1 overflow-hidden">
         <div className="flex h-full min-h-full flex-col gap-2 p-2 md:gap-3 md:p-4">
-          {call.call_type === 'video' && count >= 3 ? (
+          {(call.call_type === 'video' || gridParticipants.some((p) => p.cameraOn)) &&
+          count >= 3 ? (
             <div key="grid-video" className="mesta-layout-fade relative min-h-0 flex-1 h-full w-full">
               <GroupVideoGrid participants={gridParticipants} width={viewportWidth} />
             </div>

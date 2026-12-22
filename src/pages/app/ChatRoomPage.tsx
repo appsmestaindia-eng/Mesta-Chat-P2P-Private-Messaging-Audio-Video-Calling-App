@@ -540,6 +540,13 @@ export default function ChatRoomPage() {
       if (conv) {
         setConversation(conv);
         void writeConversation(accountId, conversationId, conv);
+      } else if (!cachedConversation) {
+        // A deep link to a chat that does not exist, or one this account is not
+        // a member of. RLS returns nothing rather than an error, so treat an
+        // empty result as "not available" and fall back to the chat list.
+        toast.error('This chat is not available.');
+        navigate('/app/chats', { replace: true });
+        return;
       }
       if (memberRows) {
         setMembers(memberRows);
