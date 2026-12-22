@@ -77,7 +77,8 @@ Deno.serve(async (req) => {
       email,
       code,
       'Your Mesta Chat verification code',
-      'Use this code to activate your Mesta Chat account.',
+      'Enter this code to finish setting up your Mesta Chat account.',
+      'Confirm your email address',
     );
 
     return json({

@@ -8,7 +8,7 @@ import { brand } from "./brand.ts";
  * send then returns SENDER_NOT_CONFIGURED without calling the provider, so a
  * misconfigured deployment can never send from an unverified address.
  */
-export const SENDER = "";
+export const SENDER = brand.sender;
 
 const text = { fontSize: "15px", lineHeight: "1.5", color: brand.colors.text, margin: "0 0 12px" };
 
