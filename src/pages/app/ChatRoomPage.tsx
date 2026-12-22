@@ -858,6 +858,23 @@ export default function ChatRoomPage() {
         void handleAcknowledgeDelivery(conversationId);
         if (document.visibilityState === 'visible') void handleMarkConversationRead(conversationId);
       })
+      .on('broadcast', { event: 'message_deleted' }, ({ payload }) => {
+        const messageId = (payload as { messageId?: string } | null)?.messageId;
+        if (!messageId) return;
+        void (async () => {
+          const { data } = await supabase
+            .from('messages')
+            .select('*')
+            .eq('id', messageId)
+            .maybeSingle();
+          if (!data?.deleted_for_everyone) return;
+          const tombstone = data as Message;
+          setMessages((prev) =>
+            prev.map((item) => (item.id === tombstone.id ? { ...item, ...tombstone } : item)),
+          );
+          if (user?.id) void writeMessages(user.id, conversationId, [tombstone]);
+        })();
+      })
       .on(
         'postgres_changes',
         {
@@ -1552,6 +1569,14 @@ export default function ChatRoomPage() {
             prev.map((item) => (item.id === tombstone.id ? { ...item, ...tombstone } : item)),
           );
           if (user) void writeMessages(user.id, conversationId, [tombstone]);
+          // Belt and braces: postgres_changes delivery depends on the
+          // subscriber's RLS evaluation, so also announce the tombstone on the
+          // conversation channel. Recipients refetch the row and apply it.
+          void channelRef.current?.send({
+            type: 'broadcast',
+            event: 'message_deleted',
+            payload: { messageId: tombstone.id },
+          });
           toast.success('Deleted for everyone.');
         } else {
           toast.error('The message could not be deleted.');
@@ -2043,7 +2068,10 @@ export default function ChatRoomPage() {
             >
               Delete for me
             </AlertDialogAction>
-            {deleting && deleting.sender_id === user?.id && !deleting.deleted_for_everyone && (
+            {deleting &&
+              deleting.sender_id === user?.id &&
+              !deleting.deleted_for_everyone &&
+              Date.now() - new Date(deleting.created_at).getTime() < 15 * 60 * 1000 && (
               <AlertDialogAction
                 onClick={() => void handleDelete('everyone')}
                 disabled={deletingBusy}
