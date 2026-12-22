@@ -458,6 +458,8 @@ Deno.serve(async (req) => {
     const callerName = await nameOf(callRow.initiator_id);
     const isVideo = callRow.call_type === 'video';
     const isGroupCall = !callRow.callee_id;
+    // A call with no callee is a group call, so the chat is a group chat.
+    isGroupChat = isGroupCall;
     conversationId = callRow.conversation_id;
     eventKey = `call:${callRow.id}`;
 
@@ -1065,7 +1067,7 @@ Deno.serve(async (req) => {
           data = {
             type: 'call',
             callId: callId ?? '',
-            groupCallId: groupCallId ?? callId ?? '',
+            groupCallId: groupCallId ?? '',
             chatId: conversationId ?? '',
             title,
             body: isGroupChat

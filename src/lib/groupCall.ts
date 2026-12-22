@@ -705,10 +705,21 @@ export class GroupCallEngine {
     // The browser's own "Stop sharing" bar ends the track without telling us.
     track.onended = () => this.stopScreenShare();
 
-    this.peers.forEach((entry) => {
+    this.peers.forEach((entry, userId) => {
       if (!entry.pc) return;
       const sender = entry.pc.getSenders().find((item) => item.track?.kind === 'video');
-      if (sender) void sender.replaceTrack(track).catch(() => undefined);
+      if (sender) {
+        void sender.replaceTrack(track).catch(() => undefined);
+        return;
+      }
+      // Audio-only group call: there is no video sender to reuse, so add the
+      // track and renegotiate this peer only. Other peers are untouched.
+      try {
+        entry.pc.addTrack(track, display);
+      } catch {
+        return;
+      }
+      void this.offerTo(userId).catch(() => undefined);
     });
     this.emit();
     return true;
@@ -720,10 +731,22 @@ export class GroupCallEngine {
     this.screenStream = null;
     this.screenSharing = false;
     const camera = this.localStream?.getVideoTracks()[0] ?? null;
-    this.peers.forEach((entry) => {
+    this.peers.forEach((entry, userId) => {
       if (!entry.pc) return;
       const sender = entry.pc.getSenders().find((item) => item.track?.kind === 'video');
-      if (sender) void sender.replaceTrack(camera).catch(() => undefined);
+      if (!sender) return;
+      if (camera) {
+        void sender.replaceTrack(camera).catch(() => undefined);
+        return;
+      }
+      // No camera to restore: drop the sender and renegotiate so the peer
+      // stops expecting a video track from us.
+      try {
+        entry.pc.removeTrack(sender);
+      } catch {
+        return;
+      }
+      void this.offerTo(userId).catch(() => undefined);
     });
     this.emit();
   }
