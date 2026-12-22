@@ -58,6 +58,7 @@ interface MessageBubbleProps {
   onCopy: (text: string) => void;
   onForward: (message: Message, text: string) => void;
   onShareToMovements?: (message: Message, text: string) => void;
+  onShare?: (message: Message, text: string) => void;
   onDelete: (message: Message) => void;
   onEdit?: (message: Message) => void;
   onPin?: (message: Message) => void;
@@ -144,6 +145,7 @@ export function MessageBubble({
   onCopy,
   onForward,
   onShareToMovements,
+  onShare,
   onDelete,
   onEdit,
   onPin,
@@ -566,6 +568,12 @@ export function MessageBubble({
             <DropdownMenuItem onSelect={() => onForward(message, body)}>
               <Share2 className="mr-2 h-4 w-4" />
               Forward
+            </DropdownMenuItem>
+          )}
+          {onShare && !message.deleted_for_everyone && (
+            <DropdownMenuItem onSelect={() => onShare(message, body)}>
+              <Share2 className="mr-2 h-4 w-4" />
+              Share
             </DropdownMenuItem>
           )}
           {onShareToMovements && canShareToMovements && (
