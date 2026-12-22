@@ -27,7 +27,7 @@ export function adminClient() {
 export function generateCode(): string {
   const bytes = new Uint32Array(1);
   crypto.getRandomValues(bytes);
-  return String(bytes[0] % 1_000_000).padStart(6, '0');
+  return String(bytes[0] % 100_000_000).padStart(8, '0');
 }
 
 export async function hashCode(code: string, userId: string): Promise<string> {
@@ -75,7 +75,7 @@ export async function deliverCode(
 
   const { html, text } = renderAuthCodeEmail({ heading, intro, code, expiresMinutes: 5 });
 
-  const result = await callResend('https://api.resend.com/emails', {
+  const result = await callResend('https://app-gi2b7lvxf7cx-api-connect-resend-send-email.gateway.appmedo.com/', {
     from: `${brand.name} <${brand.sender}>`,
     to: [email],
     subject,
