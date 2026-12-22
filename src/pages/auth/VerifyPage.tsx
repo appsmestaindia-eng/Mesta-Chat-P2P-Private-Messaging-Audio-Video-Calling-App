@@ -247,19 +247,19 @@ export default function VerifyPage() {
                     <div className="mt-2">
                       <InputOTP
                         id="verification-code"
-                        maxLength={8}
+                        maxLength={6}
                         value={code}
                         onChange={setCode}
                         pattern={REGEXP_ONLY_DIGITS}
                         containerClassName="justify-between md:justify-start"
-                        aria-label="Eight-digit verification code"
+                        aria-label="Six-digit verification code"
                       >
-                        <InputOTPGroup className="gap-1.5 md:gap-2">
-                          {[0, 1, 2, 3, 4, 5, 6, 7].map((index) => (
+                        <InputOTPGroup className="gap-2">
+                          {[0, 1, 2, 3, 4, 5].map((index) => (
                             <InputOTPSlot
                               key={index}
                               index={index}
-                              className="h-12 w-8 rounded-md border text-lg font-medium md:h-14 md:w-11"
+                              className="h-12 w-9 rounded-md border text-lg font-medium md:h-14 md:w-12"
                             />
                           ))}
                         </InputOTPGroup>
