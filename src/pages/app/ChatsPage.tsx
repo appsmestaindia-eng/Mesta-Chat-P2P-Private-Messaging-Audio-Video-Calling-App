@@ -21,7 +21,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { prefetchConversation, prefetchRecent } from '@/lib/chatPrefetch';
 import { markSwitchStart } from '@/lib/perf';
 import { supabase } from '@/db/supabase';
-import { fetchConversationSummaries, fetchPinnedConversations, pinConversation, unpinConversation } from '@/services/api';
+import { fetchConversation, fetchConversationSummaries, fetchPinnedConversations, pinConversation, unpinConversation } from '@/services/api';
 import { toast } from 'sonner';
 import { decryptMessage } from '@/lib/e2ee';
 import { avatarUrl } from '@/services/storage';
@@ -84,7 +84,28 @@ export default function ChatsPage() {
     const chatId = searchParams.get('chat');
     if (!chatId) return;
     setSearchParams({}, { replace: true });
-    navigate(`/app/chats/${encodeURIComponent(chatId)}`, { replace: true });
+    // A deep link can name a chat that was deleted, or one this account was
+    // never part of. Resolve it first so the user lands on the chat list with
+    // an explanation instead of an empty room.
+    let cancelled = false;
+    const fallBack = () => {
+      if (cancelled) return;
+      toast.error('That chat is no longer available.');
+      navigate('/app', { replace: true });
+    };
+    void fetchConversation(chatId)
+      .then((conversation) => {
+        if (cancelled) return;
+        if (!conversation) {
+          fallBack();
+          return;
+        }
+        navigate(`/app/chats/${encodeURIComponent(chatId)}`, { replace: true });
+      })
+      .catch(fallBack);
+    return () => {
+      cancelled = true;
+    };
   }, [searchParams, setSearchParams, navigate]);
 
   useEffect(() => {

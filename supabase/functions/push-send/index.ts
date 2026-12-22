@@ -402,6 +402,10 @@ Deno.serve(async (req) => {
   // group thread and which group call to join or dismiss.
   let isGroupChat = false;
   let groupCallId: string | null = null;
+  // The sender's display name, carried out of the per-category branch so the
+  // FCM payload can name the sender separately from the notification title
+  // (a group title is not a sender name).
+  let pushSenderName = '';
 
   if (body.message_id) {
     const { data: msg } = await admin
@@ -433,6 +437,7 @@ Deno.serve(async (req) => {
       .neq('user_id', msg.sender_id);
 
     const senderName = await nameOf(msg.sender_id);
+    pushSenderName = senderName;
     const isGroup = conv?.type === 'group';
     const described = describeMessage(String(msg.msg_type), (msg.media_meta ?? null) as MediaMeta | null);
 
@@ -1101,6 +1106,7 @@ Deno.serve(async (req) => {
                 : 'Incoming voice call',
             callerId: actorId ?? '',
             senderId: actorId ?? '',
+            senderName: pushSenderName,
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
             isGroupChat: isGroupChat ? 'true' : 'false',
@@ -1114,6 +1120,10 @@ Deno.serve(async (req) => {
             chatId: conversationId ?? '',
             title,
             body,
+            // The app renders its own banner, so it needs the sender name and a
+            // preview string as separate keys rather than parsing the title.
+            senderName: pushSenderName,
+            bodyPreview: body,
             senderId: actorId ?? '',
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
