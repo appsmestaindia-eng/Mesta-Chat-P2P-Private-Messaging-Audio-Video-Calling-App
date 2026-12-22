@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, ChevronLeft, ChevronRight, Download, Loader2, X } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Download, Loader2, Share2, X } from 'lucide-react';
 import { saveLocalBlob } from '@/lib/nativeBridge';
+import { shareItems } from '@/lib/shareItems';
+import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 
 export interface ViewerImage {
@@ -48,6 +50,7 @@ export function ImageViewer({ open, images, initialIndex = 0, onClose }: Props) 
   const [index, setIndex] = useState(initialIndex);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const [sharing, setSharing] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadPct, setDownloadPct] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -191,6 +194,25 @@ export function ImageViewer({ open, images, initialIndex = 0, onClose }: Props) 
     });
   };
 
+  const share = async () => {
+    if (!current) return;
+    setSharing(true);
+    try {
+      const ok = await shareItems([
+        { url: current.src, name: current.name, mime: current.mime ?? undefined },
+      ]);
+      if (ok) return;
+      // Neither the Android bridge nor the Web Share API is available. Copying
+      // the link is the only remaining way to hand it on.
+      await navigator.clipboard.writeText(current.src);
+      toast.success('Link copied.');
+    } catch {
+      toast.error('Sharing is not available on this device.');
+    } finally {
+      setSharing(false);
+    }
+  };
+
   const download = async () => {
     if (!current) return;
     setDownloading(true);
@@ -299,22 +321,36 @@ export function ImageViewer({ open, images, initialIndex = 0, onClose }: Props) 
             <p className="text-pretty">{error}</p>
           </div>
         )}
-        <button
-          type="button"
-          onClick={() => void download()}
-          disabled={downloading}
-          className={cn(
-            'flex h-11 w-full items-center justify-center gap-2 rounded-full bg-white text-sm font-semibold text-black transition-opacity',
-            downloading && 'opacity-70',
-          )}
-        >
-          {downloading ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <Download className="h-4 w-4" />
-          )}
-          {downloading ? `Saving ${downloadPct}%` : 'Download'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void download()}
+            disabled={downloading}
+            className={cn(
+              'flex h-11 flex-1 items-center justify-center gap-2 rounded-full bg-white text-sm font-semibold text-black transition-opacity',
+              downloading && 'opacity-70',
+            )}
+          >
+            {downloading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            {downloading ? `Saving ${downloadPct}%` : 'Download'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void share()}
+            disabled={sharing || !current}
+            aria-label="Share"
+            className={cn(
+              'flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/15 text-white transition-opacity',
+              (sharing || !current) && 'opacity-70',
+            )}
+          >
+            {sharing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />}
+          </button>
+        </div>
       </div>
     </div>,
     document.body,

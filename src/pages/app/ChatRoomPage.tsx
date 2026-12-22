@@ -54,6 +54,7 @@ import { consumeSwitchElapsed, recordChatOpen } from '@/lib/perf';
 import { ReactionPulseTracker } from '@/lib/reactionPulse';
 import { playIncomingMessage } from '@/lib/sounds';
 import { closeMessageNotification } from '@/lib/push';
+import { shareItems } from '@/lib/shareItems';
 import {
   createTypingChannel,
   sendTyping,
@@ -1365,6 +1366,23 @@ export default function ChatRoomPage() {
     }
   };
 
+  // Share a message. A link inside the text is what the user means to pass on;
+  // otherwise the deep link to this message is the shareable thing. Media is
+  // end-to-end encrypted, so a storage path would be useless to the receiver.
+  const shareMessage = async (target: Message, text: string) => {
+    const link = `${window.location.origin}/app/chat/${conversationId}?m=${target.id}`;
+    const urlInText = text.match(/https?:\/\/\S+/)?.[0] ?? null;
+    const shareUrl = urlInText ?? link;
+    const ok = await shareItems([{ url: shareUrl }], text.trim() || undefined);
+    if (ok) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast.success('Link copied.');
+    } catch {
+      toast.error('Sharing is not available on this device.');
+    }
+  };
+
   const openForward = async (message: Message, text: string) => {
     setForwarding({ message, text });
     setForwardLoading(true);
@@ -1859,6 +1877,7 @@ export default function ChatRoomPage() {
                     onReact={(messageId, emoji) => void toggleReaction(messageId, emoji)}
                     onCopy={(text) => void copyText(text)}
                     onForward={(target, text) => void openForward(target, text)}
+                    onShare={(target, text) => void shareMessage(target, text)}
                     onShareToMovements={(target, text) => {
                       setShareTarget({ message: target, body: text });
                     }}
