@@ -1,3 +1,4 @@
+import { installAndroidApp } from '@/lib/androidApp';
 import { createRoot } from "react-dom/client";
 import { installViewportSync } from "@/lib/viewport";
 import App from "./App.tsx";
@@ -14,3 +15,5 @@ createRoot(document.getElementById("root")!).render(
     </AppWrapper>
   </ErrorBoundary>
 );
+
+installAndroidApp();

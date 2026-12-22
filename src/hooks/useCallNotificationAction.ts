@@ -3,6 +3,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCall } from '@/contexts/CallContext';
 import { useGroupCall } from '@/contexts/GroupCallContext';
 import { supabase } from '@/db/supabase';
+import { onNativeAction } from '@/lib/androidApp';
 
 /**
  * Handles Accept / Dismiss tapped on a call notification.
@@ -58,6 +59,20 @@ export function useCallNotificationAction(): void {
     navigator.serviceWorker?.addEventListener('message', handle);
     return () => navigator.serviceWorker?.removeEventListener('message', handle);
   }, []);
+
+  useEffect(
+    () =>
+      onNativeAction('call', (payload) => {
+        if (payload.action !== 'accept' && payload.action !== 'reject') return;
+        setPending({
+          action: payload.action,
+          callId: String(payload.callId ?? ''),
+          conversationId: String(payload.conversationId ?? ''),
+          isGroup: payload.isGroup === true,
+        });
+      }),
+    [],
+  );
 
   useEffect(() => {
     if (!pending) return;

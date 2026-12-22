@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { encryptMessage } from '@/lib/e2ee';
 import { sendMessage } from '@/services/api';
 import { supabase } from '@/db/supabase';
+import { onNativeAction } from '@/lib/androidApp';
 
 /**
  * Receives inline replies typed into a notification and sends them.
@@ -124,12 +125,19 @@ export function useNotificationReply(): void {
     };
 
     navigator.serviceWorker?.addEventListener('message', handle);
+    // The Android app hands over the text typed into its notification.
+    const offNative = onNativeAction('reply', (payload) => {
+      void handle(
+        new MessageEvent('message', { data: { ...payload, type: 'mesta:notification-reply' } }),
+      );
+    });
     window.addEventListener('online', onOnline);
 
     // A queue left over from a previous session is flushed on load.
     if (navigator.onLine) void flushQueue();
 
     return () => {
+      offNative();
       navigator.serviceWorker?.removeEventListener('message', handle);
       window.removeEventListener('online', onOnline);
     };

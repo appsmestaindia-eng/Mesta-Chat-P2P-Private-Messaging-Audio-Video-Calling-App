@@ -2,7 +2,11 @@
 // available. Screen sharing is a desktop-only capability: mobile and tablet
 // browsers either omit getDisplayMedia entirely or expose a stub that throws.
 
+import { hasNativeScreenShare } from '@/lib/androidApp';
+
 export function canShareScreen(): boolean {
+  // The Android app captures the screen natively.
+  if (hasNativeScreenShare()) return true;
   if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
   if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') return false;
   // Touch-only devices report a coarse pointer with no hover. A desktop with a
