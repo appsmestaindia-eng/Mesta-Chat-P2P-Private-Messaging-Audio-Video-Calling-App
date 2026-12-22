@@ -4,6 +4,10 @@ export const brand = {
   url: "https://chat.mesta.in",
   // Served by the app itself over HTTPS so mail clients can load it.
   logoUrl: "https://chat.mesta.in/brand/mesta-mark.png",
+  companyLogoUrl: "https://chat.mesta.in/brand/mesta-company.png",
+  companyName: "An Mesta Company",
+  address:
+    "507/3rd Cross, Near Ganesh Temple, Bevinamaracolony, Kannamangala, Bengaluru, Karnataka - 560115",
   // Verified Resend sender. Empty until a domain is verified, so sends fail
   // loudly instead of going out from an unverified address.
   sender: "",
