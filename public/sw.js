@@ -278,6 +278,9 @@ self.addEventListener('notificationclick', (event) => {
             callId: data.callId,
             conversationId: data.conversationId || null,
             category: data.category || null,
+            // Group and 1:1 call pushes both carry a conversationId; only the
+            // tag tells them apart.
+            isGroup: String(data.tag || '').startsWith('groupcall:'),
           });
         }
         if (windows.length) {
@@ -285,7 +288,14 @@ self.addEventListener('notificationclick', (event) => {
           if ('focus' in target) await target.focus();
           return undefined;
         }
-        return self.clients.openWindow('/app/calls');
+        // No page is alive to receive a message, so the choice travels in the URL.
+        const query = new URLSearchParams({
+          callAction: action,
+          callId: data.callId || '',
+          conversationId: data.conversationId || '',
+          isGroup: String(String(data.tag || '').startsWith('groupcall:')),
+        });
+        return self.clients.openWindow(`/app/calls?${query}`);
       }
 
       const target = data.url || '/app';

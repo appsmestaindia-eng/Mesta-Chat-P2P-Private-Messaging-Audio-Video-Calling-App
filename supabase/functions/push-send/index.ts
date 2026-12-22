@@ -983,60 +983,8 @@ Deno.serve(async (req) => {
     let delivered = 0;
     let lastError: string | null = null;
 
-    // One notification per message. If the account has a live app token, the
-    // Android app already draws the alert — sending the browser subscription as
-    // well produced a second "chat.mesta.in" banner in Chrome for the same
-    // message. Web Push is now the fallback for accounts with no app token.
-    const hasAppToken = Boolean(fcmTokens?.length);
-
-    for (const sub of hasAppToken ? [] : (subs ?? [])) {
-      let attempt = 0;
-      while (attempt < 3) {
-        attempt += 1;
-        try {
-          await webpush.sendNotification(
-            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-            payload,
-            {
-              // 'high' tells FCM to wake the device immediately instead of
-              // batching until the next Doze maintenance window. That batching
-              // is why a locked phone only saw the alert after the drawer was
-              // pulled down.
-              urgency: 'high',
-              TTL: 3600,
-            },
-          );
-          delivered += 1;
-          lastError = null;
-          await admin
-            .from('push_subscriptions')
-            .update({ last_seen_at: new Date().toISOString() })
-            .eq('id', sub.id);
-          break;
-        } catch (err) {
-          const status = (err as { statusCode?: number }).statusCode;
-          // A 403 from FCM almost always means the VAPID private key does not
-          // match the public key the browser subscribed with. The raw message
-          // ("Received unexpected response code") hides that, so name it.
-          lastError =
-            status === 403
-              ? '403: VAPID signature rejected — vapid_private_key does not match the vapid_public_key this subscription was created with.'
-              : `${status ?? 'ERR'}: ${err instanceof Error ? err.message : String(err)}`;
-          if (status === 404 || status === 410) {
-            await admin
-              .from('push_subscriptions')
-              .update({ revoked_at: new Date().toISOString() })
-              .eq('id', sub.id);
-            break;
-          }
-          if ((status === 429 || (status && status >= 500)) && attempt < 3) {
-            await sleep(300 * attempt);
-            continue;
-          }
-          break;
-        }
-      }
-    }
+    // One notification per message: the app token is tried first, and Web Push is
+    // used only when no app push was accepted (no token, FCM disabled or failing).
 
     // FCM fan-out. Same title, body and redaction decision as Web Push — the
     // privacy rule is applied once, before either transport is touched.
@@ -1134,6 +1082,55 @@ Deno.serve(async (req) => {
           } else {
             lastError = `FCM ${result.status}: ${result.body}`;
           }
+        }
+      }
+    }
+
+    for (const sub of delivered > 0 ? [] : (subs ?? [])) {
+      let attempt = 0;
+      while (attempt < 3) {
+        attempt += 1;
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            payload,
+            {
+              // 'high' tells FCM to wake the device immediately instead of
+              // batching until the next Doze maintenance window. That batching
+              // is why a locked phone only saw the alert after the drawer was
+              // pulled down.
+              urgency: 'high',
+              TTL: 3600,
+            },
+          );
+          delivered += 1;
+          lastError = null;
+          await admin
+            .from('push_subscriptions')
+            .update({ last_seen_at: new Date().toISOString() })
+            .eq('id', sub.id);
+          break;
+        } catch (err) {
+          const status = (err as { statusCode?: number }).statusCode;
+          // A 403 from FCM almost always means the VAPID private key does not
+          // match the public key the browser subscribed with. The raw message
+          // ("Received unexpected response code") hides that, so name it.
+          lastError =
+            status === 403
+              ? '403: VAPID signature rejected — vapid_private_key does not match the vapid_public_key this subscription was created with.'
+              : `${status ?? 'ERR'}: ${err instanceof Error ? err.message : String(err)}`;
+          if (status === 404 || status === 410) {
+            await admin
+              .from('push_subscriptions')
+              .update({ revoked_at: new Date().toISOString() })
+              .eq('id', sub.id);
+            break;
+          }
+          if ((status === 429 || (status && status >= 500)) && attempt < 3) {
+            await sleep(300 * attempt);
+            continue;
+          }
+          break;
         }
       }
     }
