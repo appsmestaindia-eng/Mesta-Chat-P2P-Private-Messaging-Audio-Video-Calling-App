@@ -6,6 +6,7 @@ import InviteLandingPage from './pages/auth/InviteLandingPage';
 import RegisterPage from './pages/auth/RegisterPage';
 import PublicPoliciesPage from './pages/PublicPoliciesPage';
 import VerifyPage from './pages/auth/VerifyPage';
+import AuthConfirmPage from './pages/auth/AuthConfirmPage';
 import ForgotPasswordPage from './pages/auth/ForgotPasswordPage';
 import SuspendedPage from './pages/auth/SuspendedPage';
 import PrivacyPage from './pages/PrivacyPage';
@@ -59,6 +60,7 @@ export const publicRoutes: RouteConfig[] = [
   { name: 'Register', path: '/register', element: <RegisterPage />, public: true },
   { name: 'Invite', path: '/invite/:code', element: <InviteLandingPage />, public: true },
   { name: 'Verify email', path: '/verify', element: <VerifyPage />, public: true },
+  { name: 'Confirm link', path: '/auth/confirm', element: <AuthConfirmPage />, public: true },
   { name: 'Password recovery', path: '/forgot-password', element: <ForgotPasswordPage />, public: true },
   { name: 'Suspended', path: '/suspended', element: <SuspendedPage />, public: true },
   { name: 'Privacy policy', path: '/privacy', element: <PrivacyPage />, public: true },

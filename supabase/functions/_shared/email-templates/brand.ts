@@ -2,6 +2,8 @@
 export const brand = {
   name: "Mesta Chat",
   url: "https://chat.mesta.in",
+  // Served by the app itself over HTTPS so mail clients can load it.
+  logoUrl: "https://chat.mesta.in/brand/mesta-mark.png",
   // Verified Resend sender. Empty until a domain is verified, so sends fail
   // loudly instead of going out from an unverified address.
   sender: "",
