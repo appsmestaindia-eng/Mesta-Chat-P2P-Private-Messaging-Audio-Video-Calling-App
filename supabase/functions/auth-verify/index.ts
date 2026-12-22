@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
       email,
       purpose: 'signup',
       code_hash: codeHash,
-      expires_at: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+      expires_at: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     });
 
     const delivery = await deliverCode(
@@ -83,13 +83,13 @@ Deno.serve(async (req) => {
 
     return json({
       delivery: delivery.delivery,
-      dev_code: delivery.devCode ?? null,
+      dev_code: null,
       warning: delivery.warning ?? null,
     });
   }
 
   const code = String(body.code ?? '').trim();
-  if (!/^\d{6}$/.test(code)) return json({ error: 'Enter the 6-digit code from your email.' }, 400);
+  if (!/^\d{8}$/.test(code)) return json({ error: 'Enter the 8-digit code from your email.' }, 400);
 
   const { data: record } = await admin
     .from('email_verifications')

@@ -8,9 +8,9 @@ export const brand = {
   companyName: "An Mesta Company",
   address:
     "507/3rd Cross, Near Ganesh Temple, Bevinamaracolony, Kannamangala, Bengaluru, Karnataka - 560115",
-  // Verified Resend sender. Empty until a domain is verified, so sends fail
+  // Verified Resend sender on updates.mesta.in (status: verified).
   // loudly instead of going out from an unverified address.
-  sender: "",
+  sender: "no-reply@updates.mesta.in",
   colors: {
     page: "#f7f7f9",
     card: "#ffffff",
