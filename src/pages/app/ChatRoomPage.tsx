@@ -533,16 +533,24 @@ export default function ChatRoomPage() {
       if (delta.length) {
         const incoming = [...delta].reverse().filter((m: Message) => !hiddenIdsRef.current.has(m.id));
         setMessages((prev) => {
-          const seen = new Set(prev.map((m) => m.id));
+          // Exclude any messages that are currently hidden
+          const filteredPrev = prev.filter((m) => !hiddenIdsRef.current.has(m.id));
+          const seen = new Set(filteredPrev.map((m) => m.id));
+          const updated = filteredPrev.map((m) => {
+            const foundInDelta = incoming.find((inc) => inc.id === m.id);
+            return foundInDelta ?? m;
+          });
           const fresh = incoming.filter((m) => !seen.has(m.id));
-          if (!fresh.length) return prev;
-          return [...prev, ...fresh].sort((a, b) => a.created_at.localeCompare(b.created_at));
+          if (!fresh.length) return updated;
+          return [...updated, ...fresh].sort((a, b) => a.created_at.localeCompare(b.created_at));
         });
         decryptDone = decryptRows(incoming);
         void writeMessages(accountId, conversationId, incoming, { hasMore });
       } else if (!cachedMessages.length) {
         // Genuinely empty conversation — nothing cached and nothing on the server.
         setMessages([]);
+      } else {
+        setMessages((prev) => prev.filter((m) => !hiddenIdsRef.current.has(m.id)));
       }
 
       // Only the cold path owns `hasMore`; a warm cache already knows whether
@@ -642,6 +650,7 @@ export default function ChatRoomPage() {
         },
         (payload) => {
           const row = payload.new as Message;
+          if (hiddenIdsRef.current.has(row.id)) return;
           setMessages((prev) => (prev.some((item) => item.id === row.id) ? prev : [...prev, row]));
           void decryptRows([row]);
           if (user?.id) void writeMessages(user.id, conversationId, [row]);
@@ -663,6 +672,7 @@ export default function ChatRoomPage() {
           // An edit rewrites the ciphertext in place. Swap the row and decrypt
           // again so every connected device shows the new text without a
           // refresh, and the id and position never move.
+          if (!row.deleted_for_everyone && hiddenIdsRef.current.has(row.id)) return;
           setMessages((prev) => prev.map((item) => (item.id === row.id ? row : item)));
           // Persist the new row, including a tombstone. Without this the cached
           // copy keeps its media_path and the video reappears after a refresh
@@ -1160,13 +1170,14 @@ export default function ChatRoomPage() {
     try {
       const rows = await fetchMessages(conversationId, oldest.created_at);
       if (!mountedRef.current) return;
-      if (rows.length) {
+      const visibleRows = rows.filter((r) => !hiddenIdsRef.current.has(r.id));
+      if (visibleRows.length) {
         setMessages((prev) => {
           const existing = new Set(prev.map((item) => item.id));
-          const older = rows.filter((row) => !existing.has(row.id)).reverse();
+          const older = visibleRows.filter((row) => !existing.has(row.id)).reverse();
           return [...older, ...prev];
         });
-        void decryptRows(rows);
+        void decryptRows(visibleRows);
         if (user?.id) {
           void writeMessages(user.id, conversationId, rows, {
             hasMore: rows.length >= PAGE_SIZE,
@@ -1511,11 +1522,26 @@ export default function ChatRoomPage() {
     void (async () => {
       try {
         await executeDueMessageDeletions();
-        const { data, error: fetchError } = await supabase
+        let { data, error: fetchError } = await supabase
           .from('messages')
           .select('*')
           .eq('id', messageId)
           .maybeSingle();
+
+        // If the 5s window has a slight clock skew between client and server,
+        // retry once after a short wait or fall back to direct delete_message_for_everyone
+        if (!fetchError && data && !data.deleted_for_everyone) {
+          await new Promise((r) => setTimeout(r, 600));
+          await executeDueMessageDeletions();
+          const retryRes = await supabase
+            .from('messages')
+            .select('*')
+            .eq('id', messageId)
+            .maybeSingle();
+          data = retryRes.data;
+          fetchError = retryRes.error;
+        }
+
         if (fetchError) {
           toast.error(fetchError.message);
           return;
@@ -2017,13 +2043,15 @@ export default function ChatRoomPage() {
             >
               Delete for me
             </AlertDialogAction>
-            <AlertDialogAction
-              onClick={() => void handleDelete('everyone')}
-              disabled={deletingBusy}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {deletingBusy ? 'Deleting…' : 'Delete for everyone'}
-            </AlertDialogAction>
+            {deleting && deleting.sender_id === user?.id && !deleting.deleted_for_everyone && (
+              <AlertDialogAction
+                onClick={() => void handleDelete('everyone')}
+                disabled={deletingBusy}
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              >
+                {deletingBusy ? 'Deleting…' : 'Delete for everyone'}
+              </AlertDialogAction>
+            )}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

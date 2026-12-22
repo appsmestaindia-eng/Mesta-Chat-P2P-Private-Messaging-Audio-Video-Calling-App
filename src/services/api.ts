@@ -283,7 +283,7 @@ export async function updateConversation(
  * open — roughly a third of the payload for nothing.
  */
 const MESSAGE_COLUMNS =
-  'id, conversation_id, sender_id, ciphertext, iv, msg_type, media_path, media_meta, reply_to_id, movement_id, created_at, edited_at, deleted_for_everyone, expires_at';
+  'id, conversation_id, sender_id, ciphertext, iv, msg_type, media_path, media_meta, reply_to_id, movement_id, created_at, edited_at, deleted_for_everyone, deleted_by, expires_at';
 
 export interface FetchMessagesOptions {
   /** Page size. Defaults to PAGE. */

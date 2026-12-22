@@ -17,6 +17,7 @@ describe('MessageBubble receipt states and rendering', () => {
     media_path: null,
     reply_to_id: null,
     deleted_for_everyone: false,
+    deleted_by: null,
     edited_at: null,
     preview_text: null,
     movement_id: null,

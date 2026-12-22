@@ -423,9 +423,9 @@ export function MessageBubble({
               )}
             >
               <Ban className="h-3 w-3 shrink-0" />
-              {/* Only the sender can delete for everyone, so `isOwn` identifies
-                  who performed the deletion. There is no `deleted_by` column. */}
-              {isOwn ? 'You deleted this message' : 'This message was deleted'}
+              {(message.deleted_by ? message.deleted_by === currentUserId : isOwn)
+                ? 'This message has been deleted by you'
+                : 'This message was deleted'}
             </p>
           ) : keyUnavailable ? (
             <p
@@ -574,10 +574,10 @@ export function MessageBubble({
               Share to Movements
             </DropdownMenuItem>
           )}
-          {isOwn && (
+          {(isOwn || !message.deleted_for_everyone) && (
             <>
               <DropdownMenuSeparator />
-              {canEdit && (
+              {isOwn && canEdit && (
                 <DropdownMenuItem onSelect={() => onEdit?.(message)}>
                   <Pencil className="mr-2 h-4 w-4" />
                   Edit message

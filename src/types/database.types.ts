@@ -1543,6 +1543,7 @@ export type Database = {
           conversation_id: string
           created_at: string
           deleted_for_everyone: boolean
+          deleted_by: string | null
           edited_at: string | null
           expires_at: string | null
           id: string
@@ -1561,6 +1562,7 @@ export type Database = {
           conversation_id: string
           created_at?: string
           deleted_for_everyone?: boolean
+          deleted_by?: string | null
           edited_at?: string | null
           expires_at?: string | null
           id?: string
@@ -1578,6 +1580,7 @@ export type Database = {
           conversation_id?: string
           created_at?: string
           deleted_for_everyone?: boolean
+          deleted_by?: string | null
           edited_at?: string | null
           expires_at?: string | null
           id?: string
