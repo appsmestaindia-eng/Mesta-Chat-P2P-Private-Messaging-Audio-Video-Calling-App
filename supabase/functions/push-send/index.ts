@@ -1086,7 +1086,16 @@ Deno.serve(async (req) => {
       // A redacted notification keeps its generic wording; otherwise the real
       // sender name and the real preview travel to the shade.
       const headings = showSender ? title : 'Mesta Chat';
-      const contents = showPreview ? body : 'New message';
+      // A group alert must name the sender: the title is the group, so without
+      // the prefix the body alone does not say who spoke. Direct messages
+      // already carry the sender in the title, so they stay unprefixed. The
+      // `data` payload keeps the bare preview because the Android client
+      // composes its own banner from senderName + bodyPreview.
+      const contents = showPreview
+        ? isGroupChat && pushSenderName
+          ? `${pushSenderName}: ${body}`
+          : body
+        : 'New message';
 
       let data: Record<string, string>;
       let collapseId: string | undefined;
