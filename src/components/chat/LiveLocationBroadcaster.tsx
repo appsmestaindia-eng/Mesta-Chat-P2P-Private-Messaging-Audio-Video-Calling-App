@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { updateLocationMessage } from '@/services/api';
 import {
+  LIVE_LOCATION_SESSION_EVENT,
   clearLiveSession,
   encryptLocation,
   getCurrentPosition,
@@ -67,17 +68,33 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
       }
     };
 
-    const session = readLiveSession(conversationId);
-    if (session) {
-      void tick();
-      timer = setInterval(() => void tick(), UPDATE_INTERVAL_MS);
-    }
+    const startTimer = () => {
+      stop();
+      const session = readLiveSession(conversationId);
+      if (session) {
+        void tick();
+        timer = setInterval(() => void tick(), UPDATE_INTERVAL_MS);
+      }
+    };
+
+    startTimer();
+
+    // Listen for storage writes/clears in the current window or across tabs
+    const onSessionChange = (e: Event) => {
+      const customEvent = e as CustomEvent<{ conversationId?: string }>;
+      if (!customEvent.detail || customEvent.detail.conversationId === conversationId) {
+        startTimer();
+      }
+    };
+    window.addEventListener(LIVE_LOCATION_SESSION_EVENT, onSessionChange);
 
     // Another tab or the stop button can end the session; re-check on focus.
     const onFocus = () => {
       if (!readLiveSession(conversationId)) {
         stop();
         clearLiveSession(conversationId);
+      } else if (!timer) {
+        startTimer();
       }
     };
     window.addEventListener('focus', onFocus);
@@ -85,6 +102,7 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
     return () => {
       cancelled = true;
       stop();
+      window.removeEventListener(LIVE_LOCATION_SESSION_EVENT, onSessionChange);
       window.removeEventListener('focus', onFocus);
     };
   }, [conversationId]);

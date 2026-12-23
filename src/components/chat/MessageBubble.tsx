@@ -15,6 +15,7 @@ import {
 import { emojiOnly, shouldAnimate } from '@/lib/emoji';
 import { ANIMATION_CLASS, animationForEmoji } from '@/lib/emojiAnimation';
 import { detectLinks } from '@/lib/linkify';
+import { LIVE_LOCATION_DIALOG_EVENT } from '@/lib/location';
 import { cn } from '@/lib/utils';
 import { EDIT_WINDOW_MS } from '@/services/api';
 import type { MediaMeta, Message, MessageReaction, MessageType } from '@/types/types';
@@ -155,6 +156,7 @@ export function MessageBubble({
   onJumpToReply,
 }: MessageBubbleProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [interactionsDisabled, setInteractionsDisabled] = useState(false);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [armed, setArmed] = useState(false);
@@ -168,6 +170,26 @@ export function MessageBubble({
   });
   const pressTimer = useRef<number | null>(null);
   const meta = (message.media_meta ?? null) as MediaMeta | null;
+
+  // Coordinate with live location dialog: dismiss open context menus and disable long press
+  useEffect(() => {
+    const onLocationDialog = (e: Event) => {
+      const customEvent = e as CustomEvent<{ open?: boolean }>;
+      const isOpen = Boolean(customEvent.detail?.open);
+      setInteractionsDisabled(isOpen);
+      if (isOpen) {
+        setMenuOpen(false);
+        if (pressTimer.current) {
+          window.clearTimeout(pressTimer.current);
+          pressTimer.current = null;
+        }
+      }
+    };
+    window.addEventListener(LIVE_LOCATION_DIALOG_EVENT, onLocationDialog);
+    return () => {
+      window.removeEventListener(LIVE_LOCATION_DIALOG_EVENT, onLocationDialog);
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -288,6 +310,7 @@ export function MessageBubble({
   };
 
   const startPress = () => {
+    if (interactionsDisabled) return;
     if (pressTimer.current) window.clearTimeout(pressTimer.current);
     pressTimer.current = window.setTimeout(() => setMenuOpen(true), 450);
   };
@@ -335,7 +358,9 @@ export function MessageBubble({
           }}
           onContextMenu={(event) => {
             event.preventDefault();
-            setMenuOpen(true);
+            if (!interactionsDisabled) {
+              setMenuOpen(true);
+            }
           }}
           className={cn(
             'w-full rounded-2xl px-3.5 py-2 text-sm shadow-sm transition-shadow duration-200 hover:shadow-md',
@@ -532,7 +557,16 @@ export function MessageBubble({
         )}
       </div>
 
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenu
+        open={menuOpen && !interactionsDisabled}
+        onOpenChange={(open) => {
+          if (!interactionsDisabled) {
+            setMenuOpen(open);
+          } else {
+            setMenuOpen(false);
+          }
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <button
             type="button"

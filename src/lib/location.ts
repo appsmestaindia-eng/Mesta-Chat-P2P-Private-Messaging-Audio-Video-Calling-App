@@ -113,7 +113,28 @@ export interface LiveSession {
   messageId: string;
 }
 
+// Custom events for chat interface coordination
+export const LIVE_LOCATION_SESSION_EVENT = 'mesta:live-location-session';
+export const LIVE_LOCATION_DIALOG_EVENT = 'mesta:live-location-dialog';
+
 const sessionKey = (conversationId: string) => `mesta:live:${conversationId}`;
+
+export function notifyLiveSessionChanged(conversationId: string) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(LIVE_LOCATION_SESSION_EVENT, { detail: { conversationId } }),
+    );
+  }
+}
+
+export function notifyLiveLocationDialogState(isOpen: boolean) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent(LIVE_LOCATION_DIALOG_EVENT, { detail: { open: isOpen } }),
+    );
+  }
+}
+
 
 export function readLiveSession(conversationId: string): LiveSession | null {
   try {
@@ -134,6 +155,7 @@ export function readLiveSession(conversationId: string): LiveSession | null {
 export function writeLiveSession(conversationId: string, session: LiveSession): void {
   try {
     localStorage.setItem(sessionKey(conversationId), JSON.stringify(session));
+    notifyLiveSessionChanged(conversationId);
   } catch {
     // Storage can be unavailable in private mode; broadcasting still works for
     // this page load, it just will not survive a reload.
@@ -143,6 +165,7 @@ export function writeLiveSession(conversationId: string, session: LiveSession): 
 export function clearLiveSession(conversationId: string): void {
   try {
     localStorage.removeItem(sessionKey(conversationId));
+    notifyLiveSessionChanged(conversationId);
   } catch {
     // ignore
   }

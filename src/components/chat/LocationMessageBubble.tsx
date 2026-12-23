@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
   LIVE_DURATIONS,
+  LIVE_LOCATION_SESSION_EVENT,
   MAP_STYLE_URL,
   decryptLocation,
   describeGeolocationError,
@@ -95,6 +96,19 @@ export function LocationMessageBubble({
   const [starting, setStarting] = useState(false);
   const [sharing, setSharing] = useState(() => Boolean(readLiveSession(conversationId)));
 
+  useEffect(() => {
+    const onSession = (e: Event) => {
+      const customEvent = e as CustomEvent<{ conversationId?: string }>;
+      if (!customEvent.detail || customEvent.detail.conversationId === conversationId) {
+        setSharing(Boolean(readLiveSession(conversationId)));
+      }
+    };
+    window.addEventListener(LIVE_LOCATION_SESSION_EVENT, onSession);
+    return () => {
+      window.removeEventListener(LIVE_LOCATION_SESSION_EVENT, onSession);
+    };
+  }, [conversationId]);
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
@@ -159,7 +173,7 @@ export function LocationMessageBubble({
     tick();
     const timer = setInterval(tick, 15_000);
     return () => clearInterval(timer);
-  }, [payload]);
+  }, [conversationId]);
 
   const lat = payload?.lat;
   const lng = payload?.lng;
@@ -287,7 +301,9 @@ export function LocationMessageBubble({
       setStarting(true);
       try {
         const pos = await getCurrentPosition(12_000);
-        const liveId = crypto.randomUUID();
+        const liveId = (typeof crypto !== 'undefined' && crypto.randomUUID)
+          ? crypto.randomUUID()
+          : `live-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
         const liveUntil = new Date(Date.now() + minutes * 60_000).toISOString();
         const next: LocationPayload = {
           lat: pos.coords.latitude,

@@ -9,6 +9,7 @@ import {
   formatRemaining,
   isLive,
   liveRemainingMs,
+  notifyLiveLocationDialogState,
   type LocationPayload,
 } from '@/lib/location';
 import { Loader2, Radio } from 'lucide-react';
@@ -48,8 +49,16 @@ export function LiveLocationMapDialog({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
 
+  // Notify chat list when map dialog opens/closes so context menus are locked
+  useEffect(() => {
+    notifyLiveLocationDialogState(open);
+    return () => {
+      if (open) notifyLiveLocationDialogState(false);
+    };
+  }, [open]);
+
   // Load and decrypt every location message in the conversation, then keep only
-  // the sessions that are still running.
+  // the sessions that are still running. Realtime channel listens for live updates.
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -99,8 +108,45 @@ export function LiveLocationMapDialog({
     };
 
     void load();
+
+    // Subscribe to realtime updates on location messages in this conversation
+    const channel = supabase
+      .channel(`live-location-dialog:${conversationId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (event) => {
+          const updatedRow = event.new as { msg_type?: string };
+          if (!updatedRow.msg_type || updatedRow.msg_type === 'location') {
+            void load();
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (event) => {
+          const newRow = event.new as { msg_type?: string };
+          if (newRow.msg_type === 'location') {
+            void load();
+          }
+        },
+      )
+      .subscribe();
+
     return () => {
       cancelled = true;
+      void supabase.removeChannel(channel);
     };
   }, [open, conversationId, refreshKey]);
 
@@ -136,6 +182,9 @@ export function LiveLocationMapDialog({
     return () => {
       cancelled = true;
       cancelAnimationFrame(raf);
+      for (const marker of markersRef.current.values()) {
+        marker.remove();
+      }
       markersRef.current.clear();
       mapRef.current?.remove();
       mapRef.current = null;
@@ -186,7 +235,10 @@ export function LiveLocationMapDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 md:max-w-2xl">
+      <DialogContent
+        className="z-[70] max-w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 md:max-w-2xl"
+        onContextMenu={(e) => e.stopPropagation()}
+      >
         <DialogTitle className="flex items-center gap-2 px-4 py-3 text-sm font-semibold">
           <Radio className="h-4 w-4 text-primary" />
           Live locations
