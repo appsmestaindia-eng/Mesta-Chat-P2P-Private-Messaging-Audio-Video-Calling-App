@@ -111,6 +111,34 @@ function describeMessage(msgType: string, meta: MediaMeta | null): { pref: PrefC
   return { pref: 'messages', phrase: 'sent you a message' };
 }
 
+// The exact strings the app renders for a non-text message. Kept separate from
+// describeMessage because that one is a sentence ("sent you a photo") while
+// this one is a standalone label.
+function mediaPreviewPhrase(msgType: string, meta: MediaMeta | null): string {
+  if (msgType === 'image') return '📷 Photo';
+  if (msgType === 'video') return '🎥 Video';
+  if (msgType === 'voice') return '🎤 Voice message';
+  if (msgType === 'document') {
+    const mime = String(meta?.mime ?? '');
+    if (mime.startsWith('audio/')) return '🎤 Audio';
+    return '📎 File';
+  }
+  if (meta?.kind === 'location') return '📍 Location';
+  return 'New message';
+}
+
+function mediaTypeOf(msgType: string, meta: MediaMeta | null): string {
+  if (msgType === 'image') return 'photo';
+  if (msgType === 'video') return 'video';
+  if (msgType === 'voice') return 'voice';
+  if (msgType === 'document') {
+    const mime = String(meta?.mime ?? '');
+    return mime.startsWith('audio/') ? 'audio' : 'file';
+  }
+  if (meta?.kind === 'location') return 'location';
+  return 'text';
+}
+
 // ------------------------------------------------------------ FCM (HTTP v1)
 //
 // Web Push and FCM are separate transports. A phone running the APK has no
@@ -406,6 +434,10 @@ Deno.serve(async (req) => {
   // FCM payload can name the sender separately from the notification title
   // (a group title is not a sender name).
   let pushSenderName = '';
+  // Group identity travels separately from the sender name so the app can build
+  // "Group: Sender: Message" without parsing the title.
+  let pushGroupName = '';
+  let pushMediaType = 'text';
 
   if (body.message_id) {
     const { data: msg } = await admin
@@ -475,12 +507,17 @@ Deno.serve(async (req) => {
     messageId = msg.id;
     msgType = String(msg.msg_type);
     eventKey = `msg:${msg.id}`;
+    pushGroupName = isGroup ? conv?.title?.trim() || 'Group' : '';
+    pushMediaType = mediaTypeOf(String(msg.msg_type), (msg.media_meta ?? null) as MediaMeta | null);
+    // The body is the content only. The sender name is a separate field, so a
+    // group body must not repeat it — the app composes the full line itself.
+    const contentPreview =
+      plainPreview ||
+      mediaPreviewPhrase(String(msg.msg_type), (msg.media_meta ?? null) as MediaMeta | null);
     copy = {
       pref: isGroup ? 'groups' : described.pref,
-      title: isGroup ? conv?.title || 'Group message' : senderName,
-      body: isGroup
-        ? `${senderName} ${plainPreview || described.phrase}`
-        : plainPreview || described.phrase,
+      title: isGroup ? pushGroupName : senderName,
+      body: contentPreview,
       // One tag per message. A shared conversation tag is what made the
       // operating system replace each alert with the next one.
       tag: `msg:${msg.id}`,
@@ -864,9 +901,11 @@ Deno.serve(async (req) => {
     }
 
     // Per-conversation mute. Messages are still stored and delivered normally —
-    // only the notification is suppressed. Calls deliberately ignore this so a
-    // muted chat can still ring.
-    if (conversationId && (copy.pref === 'messages' || copy.pref === 'media' || copy.pref === 'voice' || copy.pref === 'groups')) {
+    // only the notification is suppressed. Calls deliberately ignore the mute so
+    // a muted chat can still ring, but they carry muted:"true" so the app can
+    // show them silently instead of at full volume.
+    let recipientMuted = false;
+    if (conversationId) {
       const { data: membership } = await admin
         .from('conversation_members')
         .select('muted_until')
@@ -874,8 +913,11 @@ Deno.serve(async (req) => {
         .eq('user_id', userId)
         .maybeSingle();
       if (membership?.muted_until && new Date(membership.muted_until) > now) {
-        await skip('conversation_muted');
-        continue;
+        recipientMuted = true;
+        if (MESSAGE_CATEGORIES.has(copy.pref)) {
+          await skip('conversation_muted');
+          continue;
+        }
       }
     }
 
@@ -916,8 +958,11 @@ Deno.serve(async (req) => {
         .eq('contact_id', actorId ?? '')
         .maybeSingle();
       if (contact?.muted && (!contact.mute_until || new Date(contact.mute_until) > now)) {
-        await skip('contact_muted');
-        continue;
+        recipientMuted = true;
+        if (MESSAGE_CATEGORIES.has(copy.pref)) {
+          await skip('contact_muted');
+          continue;
+        }
       }
       if (prefs.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
         await skip('do_not_disturb');
@@ -968,23 +1013,43 @@ Deno.serve(async (req) => {
       const title = redacted ? LOCKED_TITLE : baseTitle;
       const body = redacted ? LOCKED_BODY : baseBody;
 
-    const { data: eventRow } = await admin
+    const eventRowBase = {
+      user_id: userId,
+      category: copy.pref,
+      actor_id: actorId,
+      conversation_id: conversationId,
+      message_id: messageId,
+      story_id: storyId,
+      call_id: callId,
+      msg_type: msgType,
+      title,
+      body,
+      deep_link: copy.url,
+    };
+    const eventMetadata = {
+      senderName: pushSenderName,
+      groupName: pushGroupName,
+      isGroup: isGroupChat,
+      bodyPreview: copy.body,
+      mediaType: pushMediaType,
+    };
+
+    // `metadata` is added by migration 20270110000000. If that migration has not
+    // been applied yet the insert would fail and the notification would be lost,
+    // so fall back to the base row rather than dropping the event.
+    let { data: eventRow, error: eventError } = await admin
       .from('notification_events')
-      .insert({
-        user_id: userId,
-        category: copy.pref,
-        actor_id: actorId,
-        conversation_id: conversationId,
-        message_id: messageId,
-        story_id: storyId,
-        call_id: callId,
-        msg_type: msgType,
-        title,
-        body,
-        deep_link: copy.url,
-      })
+      .insert({ ...eventRowBase, metadata: eventMetadata })
       .select('id')
       .maybeSingle();
+
+    if (eventError) {
+      ({ data: eventRow } = await admin
+        .from('notification_events')
+        .insert(eventRowBase)
+        .select('id')
+        .maybeSingle());
+    }
 
     if (eventRow?.id) {
       await admin
@@ -1120,6 +1185,9 @@ Deno.serve(async (req) => {
                 : 'call'
               : 'message';
         const isVideoCall = copy.pref === 'video_calls';
+        // Privacy is applied per recipient, once, before either transport.
+        const showPreview = !prefs.hide_content_on_lock_screen;
+        const showSender = !prefs.hide_content_on_lock_screen;
         let data: Record<string, string>;
 
         if (pushType === 'call_ended') {
@@ -1142,7 +1210,9 @@ Deno.serve(async (req) => {
           }
         } else if (pushType === 'call') {
           data = {
-            type: 'call',
+            // The app routes on this: a group call joins by conversation, a 1:1
+            // call answers the already-ringing context.
+            type: isGroupChat ? 'group_call' : 'incoming_call',
             callId: callId ?? '',
             chatId: conversationId ?? '',
             callerName: title,
@@ -1162,6 +1232,8 @@ Deno.serve(async (req) => {
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
             isGroupChat: isGroupChat ? 'true' : 'false',
+            groupName: pushGroupName,
+            muted: recipientMuted ? 'true' : 'false',
           };
           // Only a group call has a group call id. A 1:1 call must not carry the
           // key at all, or the app treats it as a group call.
@@ -1170,20 +1242,22 @@ Deno.serve(async (req) => {
           data = {
             type: 'message',
             chatId: conversationId ?? '',
-            title,
-            body,
+            title: showSender ? title : 'Mesta Chat',
+            body: showPreview ? body : 'New message',
             // The app renders its own banner, so it needs the sender name and a
             // preview string as separate keys rather than parsing the title.
-            senderName: pushSenderName,
-            bodyPreview: body,
+            senderName: showSender ? pushSenderName : 'Mesta Chat',
+            groupName: showSender ? pushGroupName : 'Mesta Chat',
+            bodyPreview: showPreview ? body : 'New message',
+            mediaType: pushMediaType,
             senderId: actorId ?? '',
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
             isGroupChat: isGroupChat ? 'true' : 'false',
             secret: 'false',
             senderAvatar: actorAvatar ?? '',
-            showPreview: prefs.hide_content_on_lock_screen ? 'false' : 'true',
-            showSender: prefs.hide_content_on_lock_screen ? 'false' : 'true',
+            showPreview: showPreview ? 'true' : 'false',
+            showSender: showSender ? 'true' : 'false',
             url: copy.url,
             category: copy.pref,
             messageId: messageId ?? '',

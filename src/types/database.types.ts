@@ -1865,6 +1865,7 @@ export type Database = {
           expires_at: string
           id: string
           message_id: string | null
+          metadata: Json
           msg_type: string | null
           read_at: string | null
           story_id: string | null
@@ -1884,6 +1885,7 @@ export type Database = {
           expires_at?: string
           id?: string
           message_id?: string | null
+          metadata?: Json
           msg_type?: string | null
           read_at?: string | null
           story_id?: string | null

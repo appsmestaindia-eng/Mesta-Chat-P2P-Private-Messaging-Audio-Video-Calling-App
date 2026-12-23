@@ -227,6 +227,49 @@ export default function ChatRoomPage() {
       active = false;
     };
   }, [conversationId, user?.id]);
+
+  // Mute is shared state: the app can mute a chat while the website is open, and
+  // the website can mute while the app is closed. Re-reading on focus and on the
+  // realtime row change keeps both surfaces showing the same value.
+  useEffect(() => {
+    if (!user?.id) return;
+    let active = true;
+
+    const refresh = () => {
+      void fetchConversationMute(conversationId, user.id).then((until) => {
+        if (active) setMutedUntil(until);
+      });
+    };
+
+    const onFocus = () => refresh();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+
+    const channel = supabase
+      .channel(`mute:${conversationId}:${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversation_members',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        (payload) => {
+          const row = payload.new as { user_id?: string; muted_until?: string | null };
+          if (row?.user_id === user.id) setMutedUntil(row.muted_until ?? null);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId, user?.id]);
+
   const [forwardTargets, setForwardTargets] = useState<ConversationSummary[]>([]);
   const [shareTarget, setShareTarget] = useState<{ message: Message; body: string } | null>(null);
   const [forwardLoading, setForwardLoading] = useState(false);
