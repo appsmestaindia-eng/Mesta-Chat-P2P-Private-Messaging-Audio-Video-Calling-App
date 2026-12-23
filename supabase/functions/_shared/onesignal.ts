@@ -6,7 +6,11 @@
  * token table from the delivery path entirely: no token rotation, no dead-token
  * revocation, no per-device fan-out.
  *
- * The REST API key lives in `platform_settings`, never in code or in the client.
+ * Credentials resolve from two places, in order: the function's environment
+ * secrets (`ONESIGNAL_APP_ID`, `ONESIGNAL_REST_API_KEY`) and then the
+ * `platform_settings` rows. The env secret wins when it is present and
+ * non-empty, so a key rotated into MeDo Secrets takes effect without a
+ * database write. Neither value is ever logged, echoed or returned.
  */
 
 export interface OneSignalConfig {
@@ -40,6 +44,20 @@ export interface OneSignalResult {
 
 const ONESIGNAL_ENDPOINT = 'https://api.onesignal.com/notifications';
 
+/**
+ * Reads an environment secret. Returns '' when the runtime has no `Deno`
+ * (unit tests) or the variable is unset/blank, so a missing secret degrades to
+ * the database value instead of throwing.
+ */
+function envSecret(name: string): string {
+  try {
+    if (typeof Deno === 'undefined' || !Deno.env) return '';
+    return (Deno.env.get(name) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export async function loadOneSignalConfig(
   admin: { from: (table: string) => any },
 ): Promise<OneSignalConfig | null> {
@@ -53,8 +71,12 @@ export async function loadOneSignalConfig(
     return typeof row?.value === 'string' ? row.value.trim() : '';
   };
 
-  const appId = setting('onesignal_app_id');
-  const restApiKey = setting('onesignal_rest_api_key');
+  // Env secret first, database second. A blank env var must not shadow a
+  // populated row, so each field falls back independently.
+  const appId = envSecret('ONESIGNAL_APP_ID') || setting('onesignal_app_id');
+  const restApiKey =
+    envSecret('ONESIGNAL_REST_API_KEY') || setting('onesignal_rest_api_key');
+
   if (!appId || !restApiKey) return null;
   return { appId, restApiKey };
 }
