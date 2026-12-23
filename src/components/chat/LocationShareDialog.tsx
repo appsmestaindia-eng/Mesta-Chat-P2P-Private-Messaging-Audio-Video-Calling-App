@@ -20,7 +20,7 @@ import {
   getCurrentPosition,
   type LocationPayload,
 } from '@/lib/location';
-import { Loader2, Locate, MapPin, Radio } from 'lucide-react';
+import { Loader2, Locate, MapPin, Radio, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 interface LocationShareDialogProps {
@@ -31,6 +31,27 @@ interface LocationShareDialogProps {
 }
 
 type Tab = 'current' | 'manual' | 'live';
+
+interface PlaceResult {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+}
+
+interface PhotonFeature {
+  geometry: { coordinates: [number, number] };
+  properties: {
+    osm_id?: number;
+    name?: string;
+    street?: string;
+    city?: string;
+    country?: string;
+  };
+}
+
+/** Photon is an OpenStreetMap geocoder built for type-ahead; no key required. */
+const PHOTON_URL = 'https://photon.komoot.io/api/';
 
 const DEFAULT_CENTER: [number, number] = [77.5946, 12.9716]; // Bengaluru default fallback
 const DEFAULT_ZOOM = 14;
@@ -58,6 +79,10 @@ export function LocationShareDialog({
   const [mapReady, setMapReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
   const [mapAttempt, setMapAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<PlaceResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   // Initialise the MapLibre map when the dialog opens.
   useEffect(() => {
@@ -124,15 +149,18 @@ export function LocationShareDialog({
         map.resize();
         setMapReady(true);
         setMapError(null);
+        console.info('[map] style loaded, layers:', map.getStyle()?.layers?.length ?? 0);
       });
 
       map.on('error', (e) => {
         if (cancelled) return;
-        const message =
-          (e as unknown as { error?: Error }).error?.message ??
-          'Map tiles could not be loaded.';
-        // A missing glyph or sprite is noisy and non-fatal; only surface a real
-        // style or tile failure.
+        const err = (e as unknown as { error?: Error }).error;
+        const message = err?.message ?? 'Map tiles could not be loaded.';
+        // Log every failure with its full detail. On a device this is the only
+        // way to see what actually broke, via `adb logcat` or remote debugging.
+        console.error('[map] maplibre error:', message, err);
+        // A missing glyph or sprite is noisy and non-fatal; only surface a
+        // failure that stops the map from rendering at all.
         if (/glyph|sprite/i.test(message)) return;
         setMapError(message);
       });
@@ -203,6 +231,67 @@ export function LocationShareDialog({
       toast.error(describeGeolocationError(err));
     } finally {
       setLoadingGps(false);
+    }
+  };
+
+  // Place search. Debounced so typing does not fire a request per keystroke.
+  useEffect(() => {
+    const q = query.trim();
+    if (q.length < 3) {
+      setResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await fetch(
+          `${PHOTON_URL}?q=${encodeURIComponent(q)}&limit=6&lang=en`,
+        );
+        if (!res.ok) throw new Error(`Place search failed (${res.status})`);
+        const data = (await res.json()) as { features?: PhotonFeature[] };
+        if (cancelled) return;
+        setResults(
+          (data.features ?? []).map((f) => {
+            const [lng, lat] = f.geometry.coordinates;
+            const label =
+              [f.properties.name, f.properties.street, f.properties.city, f.properties.country]
+                .filter(Boolean)
+                .join(', ') || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+            return {
+              id: `${f.properties.osm_id ?? 'x'}-${lng}-${lat}`,
+              label,
+              lat,
+              lng,
+            };
+          }),
+        );
+      } catch (err) {
+        if (cancelled) return;
+        console.error('[map] place search failed:', err);
+        setResults([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
+
+  const pickPlace = (place: PlaceResult) => {
+    setManualPoint({ lat: place.lat, lng: place.lng });
+    setPlaceName(place.label.split(',')[0] ?? '');
+    setQuery(place.label);
+    setSearchOpen(false);
+    setTab('manual');
+    const map = mapRef.current;
+    const marker = markerRef.current;
+    if (map && marker) {
+      marker.setDraggable(true);
+      marker.setLngLat([place.lng, place.lat]);
+      map.flyTo({ center: [place.lng, place.lat], zoom: 16 });
     }
   };
 
@@ -321,6 +410,60 @@ export function LocationShareDialog({
         </div>
 
         {/* Map view */}
+        <div className="relative border-b border-border p-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setSearchOpen(true);
+              }}
+              onFocus={() => setSearchOpen(true)}
+              placeholder="Search for a place or address"
+              className="h-9 pl-8 pr-8 text-xs md:text-sm"
+              aria-label="Search for a place or address"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setResults([]);
+                  setSearchOpen(false);
+                }}
+                className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-muted"
+                aria-label="Clear search"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {searchOpen && (searching || results.length > 0) && (
+            <ul className="absolute inset-x-2 top-full z-30 mt-1 max-h-56 overflow-y-auto rounded-md border border-border bg-popover shadow-lg">
+              {searching && (
+                <li className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Searching…
+                </li>
+              )}
+              {!searching &&
+                results.map((place) => (
+                  <li key={place.id}>
+                    <button
+                      type="button"
+                      onClick={() => pickPlace(place)}
+                      className="flex w-full items-start gap-2 px-3 py-2 text-left text-xs hover:bg-muted/60"
+                    >
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span className="min-w-0 flex-1 break-words">{place.label}</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          )}
+        </div>
+
         <div className="relative w-full h-64 md:h-72 bg-muted shrink-0">
           <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
           {!mapReady && !mapError && (
