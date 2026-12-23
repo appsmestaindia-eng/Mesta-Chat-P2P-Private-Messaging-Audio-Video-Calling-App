@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import * as maplibregl from 'maplibre-gl';
+import maplibregl from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Button } from '@/components/ui/button';
 import {
@@ -70,22 +70,55 @@ export function LocationMessageBubble({
 
   // Build the preview map once the coordinates are known.
   useEffect(() => {
-    if (!payload || !containerRef.current || mapRef.current) return;
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: MAP_STYLE_URL,
-      center: [payload.lng, payload.lat],
-      zoom: 15,
-      interactive: false,
-      attributionControl: false,
-    });
-    new maplibregl.Marker({ color: 'hsl(var(--primary))' })
-      .setLngLat([payload.lng, payload.lat])
-      .addTo(map);
-    mapRef.current = map;
+    if (!payload) return;
+    let cancelled = false;
+    let raf = 0;
+    let observer: ResizeObserver | null = null;
+
+    // Same rule as the share dialog: never construct the map against a 0x0 box,
+    // because MapLibre measures the canvas once and never re-measures on its
+    // own. A bubble that is still laying out would otherwise stay blank.
+    const start = () => {
+      const container = containerRef.current;
+      if (cancelled || !container || mapRef.current) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) {
+        raf = requestAnimationFrame(start);
+        return;
+      }
+
+      const map = new maplibregl.Map({
+        container,
+        style: MAP_STYLE_URL,
+        center: [payload.lng, payload.lat],
+        zoom: 15,
+        interactive: false,
+        attributionControl: false,
+      });
+      mapRef.current = map;
+
+      // var() does not resolve inside an SVG fill attribute.
+      new maplibregl.Marker({ color: '#5a61ab' })
+        .setLngLat([payload.lng, payload.lat])
+        .addTo(map);
+
+      map.on('load', () => {
+        if (!cancelled) map.resize();
+      });
+
+      observer = new ResizeObserver(() => map.resize());
+      observer.observe(container);
+    };
+
+    raf = requestAnimationFrame(start);
+
     return () => {
-      map.remove();
-      mapRef.current = null;
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
     };
   }, [payload]);
 

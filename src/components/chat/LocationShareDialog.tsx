@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import * as maplibregl from 'maplibre-gl';
+import maplibregl from '@/lib/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   Dialog,
@@ -55,6 +55,9 @@ export function LocationShareDialog({
   });
   const [placeName, setPlaceName] = useState('');
   const [liveMinutes, setLiveMinutes] = useState<number>(15);
+  const [mapReady, setMapReady] = useState(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [mapAttempt, setMapAttempt] = useState(0);
 
   // Initialise the MapLibre map when the dialog opens.
   useEffect(() => {
@@ -64,24 +67,43 @@ export function LocationShareDialog({
         mapRef.current = null;
         markerRef.current = null;
       }
+      setMapReady(false);
+      setMapError(null);
       return;
     }
 
-    // Give the dialog a tick to mount its DOM container.
-    const timer = setTimeout(() => {
-      if (!mapContainerRef.current || mapRef.current) return;
+    let cancelled = false;
+    let raf = 0;
+    let observer: ResizeObserver | null = null;
+
+    // MapLibre measures its canvas exactly once, in the constructor. Inside a
+    // Radix dialog the container is still 0x0 while the open animation runs, so
+    // building the map on a fixed timeout produced a zero-sized canvas: the
+    // marker and the zoom control (plain DOM, absolutely positioned) showed,
+    // while the map itself stayed blank. Wait for a real box instead of
+    // guessing a delay.
+    const start = () => {
+      const container = mapContainerRef.current;
+      if (cancelled || !container || mapRef.current) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) {
+        raf = requestAnimationFrame(start);
+        return;
+      }
 
       const map = new maplibregl.Map({
-        container: mapContainerRef.current,
+        container,
         style: MAP_STYLE_URL,
         center: DEFAULT_CENTER,
         zoom: DEFAULT_ZOOM,
         attributionControl: false,
       });
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
       mapRef.current = map;
 
-      const marker = new maplibregl.Marker({ color: 'hsl(var(--primary))', draggable: true })
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+      // A CSS variable cannot be used here: the marker colour is written to an
+      // SVG fill attribute, where var() does not resolve.
+      const marker = new maplibregl.Marker({ color: '#5a61ab', draggable: true })
         .setLngLat(DEFAULT_CENTER)
         .addTo(map);
       markerRef.current = marker;
@@ -96,12 +118,48 @@ export function LocationShareDialog({
         setManualPoint({ lat: e.lngLat.lat, lng: e.lngLat.lng });
       });
 
+      map.on('load', () => {
+        if (cancelled) return;
+        // The dialog may have finished animating after the map was built.
+        map.resize();
+        setMapReady(true);
+        setMapError(null);
+      });
+
+      map.on('error', (e) => {
+        if (cancelled) return;
+        const message =
+          (e as unknown as { error?: Error }).error?.message ??
+          'Map tiles could not be loaded.';
+        // A missing glyph or sprite is noisy and non-fatal; only surface a real
+        // style or tile failure.
+        if (/glyph|sprite/i.test(message)) return;
+        setMapError(message);
+      });
+
+      // Rotation, the on-screen keyboard and a desktop resize all change the
+      // container after the map exists; without this the canvas keeps its
+      // first size and the map looks cropped or blank.
+      observer = new ResizeObserver(() => map.resize());
+      observer.observe(container);
+
       // Try acquiring current GPS immediately on open.
       void acquireCurrentGps(map, marker);
-    }, 100);
+    };
 
-    return () => clearTimeout(timer);
-  }, [open]);
+    raf = requestAnimationFrame(start);
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+        markerRef.current = null;
+      }
+    };
+  }, [open, mapAttempt]);
 
   // When switching tabs, position the marker appropriately.
   const handleTabChange = (nextTab: Tab) => {
@@ -265,6 +323,26 @@ export function LocationShareDialog({
         {/* Map view */}
         <div className="relative w-full h-64 md:h-72 bg-muted shrink-0">
           <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
+          {!mapReady && !mapError && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-muted text-xs text-muted-foreground">
+              <Loader2 className="h-5 w-5 animate-spin text-primary" />
+              Loading map…
+            </div>
+          )}
+          {mapError && (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-muted px-4 text-center text-xs text-muted-foreground">
+              <MapPin className="h-5 w-5 text-destructive" />
+              <p>The map could not be loaded.</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setMapAttempt((n) => n + 1)}
+              >
+                Retry
+              </Button>
+            </div>
+          )}
           <Button
             type="button"
             size="icon"
