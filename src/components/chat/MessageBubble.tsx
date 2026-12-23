@@ -1,4 +1,4 @@
-import { Ban, Check, CheckCheck, CircleDot, Copy, CornerUpLeft, MoreHorizontal, Pencil, Pin, PinOff, Reply, Share2, Timer, Trash2 } from 'lucide-react';
+import { Ban, Check, CheckCheck, CircleDot, Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, Reply, Share2, Timer, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmojiMessage } from '@/components/chat/EmojiMessage';
 import DisappearingBadge from '@/components/chat/DisappearingBadge';
@@ -582,7 +582,7 @@ export function MessageBubble({
           )}
           {showText && (
             <DropdownMenuItem onSelect={() => onForward(message, body)}>
-              <Share2 className="mr-2 h-4 w-4" />
+              <Forward className="mr-2 h-4 w-4" />
               Forward
             </DropdownMenuItem>
           )}
