@@ -1,11 +1,16 @@
 # Requirements Document
 
 ## 1. Application Overview
-Mesta Chat is a privacy-focused web messaging platform featuring secure authentication, end-to-end encrypted messaging, peer-to-peer file transfer, a stacked swipe-card Movements experience for photos and videos, and WebRTC calling with adaptive group layouts, active speaker detection, draggable picture-in-picture modes, and resilient ICE server fallback configuration. This release integrates production-grade TURN relay credentials via secure backend edge generation, supporting UDP/TCP/TLS relays, administrative status inspection without secret leakage, and real-time WebRTC statistics verification to reliably traverse symmetric and carrier-grade NAT (CGNAT) networks on desktop and mobile environments.
+Mesta Chat is a privacy-focused web messaging platform featuring secure authentication, end-to-end encrypted messaging, peer-to-peer file transfer, an encrypted location sharing system with interactive map previews, a WhatsApp-style message composer, a stacked swipe-card Movements experience, and WebRTC calling with adaptive group layouts, active speaker detection, and resilient ICE/TURN server configuration. This release integrates interactive OpenFreeMap map rendering via MapLibre GL JS and end-to-end encrypted static and live location sharing into individual and group chats without third-party proprietary mapping APIs or plaintext coordinate exposure.
 
 ## 2. User & Usage Scenarios
-- **General Users**: Register and authenticate, engage in direct and group encrypted chats, share files peer-to-peer, view and publish Movements updates, and participate in 1-on-1 and group WebRTC calls that reliably connect through secure TURN relays when direct peer connections fail across cellular or restrictive symmetric NAT networks.
-- **Super Admins**: Inspect platform metrics, manage user accounts, review security logs, and monitor TURN relay health and server readiness via the admin settings panel without exposing underlying permanent secrets or credentials to client bundles.
+- **General Users**:
+  - Authenticate, engage in direct and group end-to-end encrypted chats, and transfer files peer-to-peer.
+  - Access a streamlined attachment menu via a dedicated Plus (+) button to send device attachments or access location sharing.
+  - Share current GPS location, pick a manual point on an interactive map, or broadcast live location for predefined durations (15 minutes, 1 hour, 8 hours) with recipient map previews, all secured by zero-knowledge end-to-end encryption.
+  - Participate in 1-on-1 and group WebRTC calls across restrictive NAT environments using backend-generated TURN relay credentials.
+- **Super Admins**:
+  - Inspect platform metrics, manage user accounts, review security logs, and monitor TURN relay health and server readiness without exposing permanent secrets.
 
 ## 3. Page Structure & Functional Specifications
 
@@ -19,14 +24,24 @@ Mesta Chat
 ├── 3. User Application
 │   ├── Top Header (Logo, Notification Center, Settings)
 │   ├── Navigation
-│   │   ├── Chats Module (Direct & Group Conversations, P2P File Transfer, Emoji System)
+│   │   ├── Chats Module
+│   │   │   ├── Direct & Group Conversation Channels
+│   │   │   ├── Message Composer (WhatsApp-Style Icon Toggling)
+│   │   │   ├── Attachment Action Menu (Location, Attachments)
+│   │   │   ├── Location Sharing Interface (MapLibre GL JS / OpenFreeMap)
+│   │   │   │   ├── Current Location Sender
+│   │   │   │   ├── Manual Map Point Picker
+│   │   │   │   └── Live Location Session Manager (15m, 1h, 8h)
+│   │   │   ├── Chat Message List (In-Chat Encrypted Map Previews)
+│   │   │   ├── P2P File Transfer System
+│   │   │   └── Voice & Emoji Controls
 │   │   ├── Find Friends Module
 │   │   ├── Calls Module
 │   │   │   ├── Two-Person Video Call Layout
 │   │   │   ├── Adaptive Group Video Grid
 │   │   │   ├── Active Speaker Indicators & Controls
 │   │   │   ├── Network Diagnostics & Alerts
-│   │   │   └── WebRTC Candidate & Connection Diagnostics (Relayed vs Direct Statistics)
+│   │   │   └── WebRTC Candidate & Connection Diagnostics
 │   │   ├── Movements Module (Stacked Swipe Cards, Camera/Gallery, Expiration)
 │   │   └── Profile Module
 │   ├── Notification Center
@@ -45,61 +60,66 @@ Mesta Chat
 - **Top Header**: Renders platform branding, notification indicator, and settings access.
 - **Authentication**: Supports registration with username validation, email OTP verification, password login, and account recovery.
 
-### 3.2 User Application Modules
-- **Chats & P2P File Transfer Module**:
-  - Direct and group conversation channels with end-to-end encryption and rich media support.
-  - P2P file transfer utilizing the centralized ICE configuration resolver, supporting fallback to TURN relays.
-- **Find Friends Module**: Exact username discovery and direct contact addition.
-- **Movements Module**: Vertical card stack feed for photo and video updates with 24-hour expiration, segmented progress tracking, and viewer lists.
-- **Calls Module**:
-  - **Layout & Controls**: 1-on-1 floating picture-in-picture tile and adaptive grid layouts for group sessions.
-  - **Unified ICE Integration**: Pre-call retrieval of sanitized ICE server configurations, combining default STUN, legacy platform settings, and dynamic backend-generated ephemeral TURN credentials.
-  - **Protocol Support**: Connects over UDP, TCP, and TLS/TURNS transports where supported by the provider.
-  - **WebRTC Connection Statistics & Verification**: Captures active ICE candidate pair types from WebRTC getStats data to verify whether a connection is direct (host/srflx) or relayed (relay), enabling diagnostics without disrupting active streams.
-  - **Network Diagnostics & Alerts**: Displays actionable diagnostic alerts if peer connections fail due to restrictive firewall/NAT barriers when no relays are available.
+### 3.2 Chats Module & Location Sharing
+- **WhatsApp-Style Message Composer**:
+  - **Idle State (Empty Text Input)**: Displays the Plus (+) button on the left and the Camera icon on the right, alongside the Microphone voice-recording button.
+  - **Active State (Text Entered)**: Hides both Plus (+) and Camera icons immediately; displays the Send button in place of the primary action.
+  - **State Restoration**: Clearing the text input restores the Plus (+) and Camera icons instantly without altering composer layout, fonts, or styling.
+- **Attachment Menu**:
+  - Tapping the Plus (+) button opens a dual-option action menu:
+    1. **Location**: Launches the Map and Location Sharing modal.
+    2. **Attachments**: Triggers the existing file and media gallery picker.
+- **Map & Location Sharing Interface**:
+  - **Map Engine**: Uses MapLibre GL JS styled with OpenFreeMap vector tiles (https://tiles.openfreemap.org/styles/liberty). Does not invoke Google Maps APIs or billable map services.
+  - **Current Location**: Fetches device GPS coordinates using browser/device geolocation permissions and shares an encrypted static coordinate pin.
+  - **Manual Location Picker**: Allows the user to pan/zoom the map, position a pinpoint marker manually, and send the selected coordinate.
+  - **Live Location Sharing**:
+    - Configurable duration options: 15 minutes, 1 hour, or 8 hours.
+    - Actively streams updated coordinates through the encrypted channel while active.
+    - Provides an explicit [Stop Sharing] control visible both in the chat bubble and the session manager.
+- **Chat Location Previews**:
+  - Renders decrypted coordinates inside an embedded static MapLibre map preview within the chat message stream for both individual and group conversations.
+  - Displays live location status, active participant markers, and time remaining for active live location broadcasts.
+- **P2P File Transfer & Media**: Preserves existing file, image, audio, video, document, and voice-recording capabilities.
 
-### 3.3 Settings & Super Admin Modules
-- **Settings Module**: Account details, session management, and privacy toggles.
-- **Super Admin Panel - System & Configuration**:
-  - Retains backward-compatible management for `turn_servers` and `ice_fallback_servers` keys in platform settings.
-  - **TURN Status Dashboard**: Reports usable relay server counts, transport protocol availability (UDP/TCP/TLS), and configuration completeness without ever rendering or exposing permanent backend secrets.
-  - Validates and sanitizes ICE server configurations, flagging malformed or incomplete entries.
+### 3.3 WebRTC Calls, Movements, & Admin Modules
+- **Calls Module**: 1-on-1 floating picture-in-picture, adaptive grid for groups, ICE configuration resolver with dynamic TURN relay credentials, and connection candidate diagnostics.
+- **Movements Module**: Vertical card stack feed with 24-hour expiration, segmented progress, and viewer lists.
+- **Super Admin Panel**: User and security management, platform settings, and sanitized TURN server readiness dashboard.
 
 ## 4. Business Rules & Core Logic
-1. **Zero Secret Leakage in Client Code**: Permanent TURN secrets, authentication keys, and provider root tokens must strictly reside in secure backend storage / Supabase Edge Functions environment configurations and must never be exposed to frontend code, bundles, or public repository files.
-2. **Ephemeral Credential Generation & Caching**: Where TURN providers require time-limited tokens or HMAC-SHA1 signatures (e.g., coturn/Cloudflare/Twilio/Xirsys), credentials must be generated server-side via authenticated Edge Functions with appropriate expiry windows and refreshed prior to expiration.
-3. **Single ICE Authority Preservation**: The centralized ICE resolver (`src/lib/iceServers.ts`) remains the exclusive source of truth for 1:1 calls, group calls, and P2P file transfers. Dynamic server-provided TURN credentials must merge transparently with default Google STUN servers and legacy settings keys.
-4. **Backward Compatibility**: Existing database records in `platform_settings` under `turn_servers` and `ice_fallback_servers` must continue to be parsed, validated, and merged into the active candidate list.
-5. **Multi-Transport Relay Support**: ICE configurations must supply UDP, TCP, and TLS (port 443/5349) TURN URLs to maximize traversal through enterprise firewalls and restrictive cellular carrier proxies.
-6. **Cellular Relay Preference**: When mobile or cellular network conditions are detected on client devices, the ICE resolver must prioritize TURN relay candidates to expedite connection establishment across symmetric NAT / CGNAT.
-7. **Pre-Call ICE Readiness**: Peer connection creation must always await the resolution of ICE configurations before initiating signaling or candidate gathering.
-8. **Relay Verification via WebRTC Stats**: The application must extract selected candidate pair details from WebRTC `getStats()` to distinguish between local, server-reflexive, and relay candidates for testing and diagnostic verification.
-9. **Admin Security & Obfuscation**: The admin UI must only display aggregate readiness status, usable entry counts, and configuration health (e.g., [Valid], [Missing Server Secret], [Malformed URL]), masking or excluding all raw credentials.
+1. **Zero Plaintext Coordinates & Mandatory E2EE**: All location payloads (latitude, longitude, custom location labels, accuracy, and live location coordinate streams) must be encrypted client-side using the existing Mesta Chat E2EE protocol prior to transmission. Database records must never store unencrypted coordinate fields.
+2. **Group Location Encryption**: Group chat location messages must use existing group ratchet/key distribution mechanisms so that only authorized group members can decrypt and render coordinates.
+3. **Map Tile Isolation**: OpenFreeMap tiles are used strictly for visual rendering via MapLibre GL JS on the client side. No user identifiers, GPS coordinates, or chat metadata may be appended to tile requests.
+4. **Explicit Geolocation Permissions**: Geolocation retrieval must only occur after explicit user interaction (selecting Current Location or initiating Live Location). No background location tracking without an active live session.
+5. **Live Location Expiration & Termination**: Live location updates must terminate immediately upon manual cancellation by the sender or upon expiration of the chosen duration (15m, 1h, 8h).
+6. **Single ICE Authority & Secret Isolation**: Backend Edge Functions generate ephemeral TURN credentials; permanent secrets must never be exposed to client bundles or public endpoints.
+7. **Composer Input Reactivity**: The composer's input state directly drives icon visibility: `isInputEmpty === true` renders Plus and Camera; `isInputEmpty === false` hides them and renders the Send button.
 
 ## 5. Exceptions & Boundary Cases
 
 | Scenario | Condition | Handling |
 | :--- | :--- | :--- |
-| Backend Secret Missing | Supabase Edge Function runs without configured provider secret | Edge Function returns available static fallback/STUN entries; admin dashboard displays incomplete configuration status. |
-| Token Generation Expiry | A long call persists past initial ephemeral token validity | Existing peer connection maintains active media channel; token refresh is triggered for subsequent ICE restarts or new peer connections. |
-| Symmetric NAT Without Functional TURN | All TURN servers unreachable or unconfigured on restrictive mobile network | Connection handshake times out; display actionable diagnostic notification advising network relay restriction. |
-| Malformed Legacy Admin Entry | Stored `turn_servers` or `ice_fallback_servers` contains invalid JSON or missing URLs | Filter out corrupt entries, log diagnostic warning, and continue using valid STUN/TURN configurations. |
-| Non-Admin Access to Diagnostic Config | Unauthorized user attempts to access admin configuration endpoints | Enforce strict role-based access checks at backend edge layer; reject with 403 Forbidden. |
-| Offline or Backend Unreachable | Client cannot reach Supabase Edge Function prior to call | Fall back to embedded default STUN servers to allow direct LAN/open NAT calls to proceed. |
+| Location Permission Denied | User denies browser or device GPS permission | Display an inline toast notification requesting location permissions; do not broadcast coordinates. |
+| GPS Signal Timeout / Unavailable | Device cannot acquire a valid GPS fix within timeout window | Prompt user to retry or switch to Manual Location selection on the map. |
+| Live Location Session Expiry | Active sharing duration (15m, 1h, 8h) reaches zero | Automatically terminate background GPS polling and update chat bubble to [Live location ended]. |
+| Offline During Live Location | Network drops while live location is active | Pause outgoing coordinate updates; resume transmission upon network reconnection if duration has not expired. |
+| OpenFreeMap Tile Fetch Error | Network error or tile server unreachable | Render fallback grid with error notice and display raw decrypted coordinates in copyable format without crashing chat. |
+| Unauthorized Group Member Key Missing | User removed from group attempts to read location message | Decryption fails gracefully; message remains unreadable without valid group cryptographic keys. |
 
 ## 6. Acceptance Criteria
-1. The existing shared ICE resolver remains the sole authority powering 1-on-1 calls, group calls, and P2P file transfers without code duplication.
-2. No permanent TURN secrets, master tokens, or private provider credentials exist in client-side bundles or frontend source files.
-3. Dynamic or time-limited TURN credentials are securely generated and served via backend Edge Functions.
-4. Configured TURN endpoints support UDP and TCP transports, with TLS/TURNS enabled where supported by the provider.
-5. The Admin Panel indicates the number of usable TURN endpoints and highlights missing or incomplete server configurations without revealing raw secrets.
-6. Active WebRTC connections provide access to connection statistics distinguishing relay candidates from direct (host/srflx) candidates.
-7. The platform retains full backward compatibility with any entries defined in `turn_servers` and `ice_fallback_servers` in platform settings.
-8. WebRTC engines consistently wait for ICE configuration resolution prior to initializing RTCPeerConnection instances.
-9. STUN fallback, E2EE chat messaging, file transfer, Movements, and call control features continue to operate without regression.
+1. In both individual and group chats, the message composer displays the Plus (+) and Camera icons when text input is empty, and swaps them for the Send button when text is entered.
+2. Tapping the Plus (+) button opens an attachment menu containing exactly two options: [Location] and [Attachments].
+3. Selecting [Attachments] opens the existing file/gallery picker without regression to existing document, image, or video sharing.
+4. Selecting [Location] opens the MapLibre GL JS map styled with `https://tiles.openfreemap.org/styles/liberty` without making any requests to Google Maps APIs.
+5. Users can successfully send their Current Location, select and send a Manual Location on the map, and initiate Live Location sharing for 15 minutes, 1 hour, or 8 hours.
+6. Active live location broadcasts can be stopped immediately via the [Stop Sharing] button.
+7. All location coordinates and updates are encrypted before transmission and decrypted only on recipient devices using the existing E2EE architecture.
+8. Location messages render an interactive or static map preview tile directly inside the chat feed for authorized participants.
+9. WebRTC calling, TURN relay diagnostics, P2P file transfers, and Movements continue to function without regression.
 
 ## 7. Out of Scope (Current Release)
-1. Automated simulated carrier-network emulation inside the local build environment (real-device validation handled as an operator procedure).
-2. Dynamic in-call bitrate downscaling based on cellular carrier roaming quotas.
-3. Custom TURN server deployment or maintenance tooling outside of standard integration.
-4. In-call video background segmentation and real-time noise suppression neural models.
+1. Integration with Google Maps API, Mapbox commercial services, or proprietary location SDKs.
+2. Turn-by-turn navigation or routing directions inside the map view.
+3. Continuous background location tracking outside of active live location sharing sessions.
+4. Geofencing alerts or proximity notifications between chat participants.

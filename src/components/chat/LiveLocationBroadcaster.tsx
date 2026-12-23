@@ -1,0 +1,97 @@
+import { useEffect } from 'react';
+import { sendMessage } from '@/services/api';
+import {
+  clearLiveSession,
+  encryptLocation,
+  getCurrentPosition,
+  readLiveSession,
+} from '@/lib/location';
+
+interface LiveLocationBroadcasterProps {
+  conversationId: string;
+}
+
+/** How often an active session pushes a fresh fix. */
+const UPDATE_INTERVAL_MS = 30_000;
+
+/**
+ * Broadcasts an active live-location session.
+ *
+ * It only runs while a session exists on this device and has not expired, and
+ * it stops the moment either becomes false. There is no background tracking:
+ * the interval lives and dies with this component, and every tick re-checks the
+ * deadline before touching the GPS.
+ */
+export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcasterProps) {
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const stop = () => {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const tick = async () => {
+      if (cancelled) return;
+      const session = readLiveSession(conversationId);
+      if (!session) {
+        // Expired or stopped elsewhere — the registry already cleaned itself up.
+        stop();
+        return;
+      }
+      try {
+        const pos = await getCurrentPosition(10_000);
+        if (cancelled) return;
+        // Re-read after the async fix: the user may have stopped sharing while
+        // the GPS was resolving, and a late update must not resurrect it.
+        const still = readLiveSession(conversationId);
+        if (!still || still.liveId !== session.liveId) return;
+
+        const { ciphertext, iv } = await encryptLocation(conversationId, {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          name: session.name,
+          liveId: session.liveId,
+          liveUntil: session.liveUntil,
+        });
+        await sendMessage({
+          conversation_id: conversationId,
+          ciphertext,
+          iv,
+          msg_type: 'location',
+          preview_text: 'Location',
+        });
+      } catch {
+        // A denied permission or a lost fix skips this tick. The session stays
+        // alive until its deadline so a transient failure does not end sharing.
+      }
+    };
+
+    const session = readLiveSession(conversationId);
+    if (session) {
+      void tick();
+      timer = setInterval(() => void tick(), UPDATE_INTERVAL_MS);
+    }
+
+    // Another tab or the stop button can end the session; re-check on focus.
+    const onFocus = () => {
+      if (!readLiveSession(conversationId)) {
+        stop();
+        clearLiveSession(conversationId);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      stop();
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [conversationId]);
+
+  return null;
+}

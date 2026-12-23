@@ -18,6 +18,7 @@ import { detectLinks } from '@/lib/linkify';
 import { cn } from '@/lib/utils';
 import { EDIT_WINDOW_MS } from '@/services/api';
 import type { MediaMeta, Message, MessageReaction, MessageType } from '@/types/types';
+import { LocationMessageBubble } from './LocationMessageBubble';
 import { EncryptedMedia } from './EncryptedMedia';
 import { LocalFileMessage } from './LocalFileMessage';
 
@@ -74,6 +75,7 @@ const TYPE_LABEL: Record<MessageType, string> = {
   voice: 'Voice message',
   gif: 'GIF',
   system: 'System message',
+  location: 'Location',
 };
 
 function clockTime(iso: string): string {
@@ -175,7 +177,10 @@ export function MessageBubble({
   );
 
   const body = text ?? '';
-  const showText = body.trim().length > 0;
+  // A location message decrypts to a JSON payload, not prose. It is rendered by
+  // its own bubble, so the text path must stay out of the way.
+  const isLocation = message.msg_type === 'location';
+  const showText = !isLocation && body.trim().length > 0;
   const canShareToMovements =
     showText ||
     message.msg_type === 'image' ||
@@ -413,6 +418,17 @@ export function MessageBubble({
                 mime={meta?.mime ?? null}
                 name={meta?.name ?? null}
                 size={meta?.size ?? null}
+              />
+            </div>
+          )}
+
+          {isLocation && !message.deleted_for_everyone && (
+            <div className="mb-1.5">
+              <LocationMessageBubble
+                conversationId={message.conversation_id}
+                ciphertext={message.ciphertext}
+                iv={message.iv}
+                isOwn={isOwn}
               />
             </div>
           )}

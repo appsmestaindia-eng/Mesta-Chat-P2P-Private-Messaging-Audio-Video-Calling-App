@@ -4656,6 +4656,7 @@ export type Database = {
         | "voice"
         | "system"
         | "gif"
+        | "location"
       privacy_preset: "maximum" | "balanced" | "open"
       report_status: "open" | "reviewing" | "resolved" | "dismissed"
       user_role: "user" | "admin"
@@ -4821,6 +4822,7 @@ export const Constants = {
         "voice",
         "system",
         "gif",
+        "location",
       ],
       privacy_preset: ["maximum", "balanced", "open"],
       report_status: ["open", "reviewing", "resolved", "dismissed"],

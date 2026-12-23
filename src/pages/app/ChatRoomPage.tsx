@@ -10,6 +10,7 @@ import { MessageBubble, type ReceiptState, type ReplyPreview } from '@/component
 import { useGroupCall } from '@/contexts/GroupCallContext';
 import { useOngoingGroupCall } from '@/hooks/useOngoingGroupCall';
 import { MessageComposer } from '@/components/chat/MessageComposer';
+import { LiveLocationBroadcaster } from '@/components/chat/LiveLocationBroadcaster';
 import { OngoingGroupCallBar } from '@/components/chat/OngoingGroupCallBar';
 import PinnedMessagesBar from '@/components/chat/PinnedMessagesBar';
 import { ShareToMovementsDialog } from '@/components/movements/ShareToMovementsDialog';
@@ -1959,17 +1960,20 @@ export default function ChatRoomPage() {
 
       <div onInput={handleTypingInput}>
         {groupPerms.canSend ? (
-          <MessageComposer
-            conversationId={conversationId}
-            userId={user?.id ?? ''}
-            keyAvailable={keyAvailable}
-            replyTo={replyTo}
-            onCancelReply={() => setReplyTo(null)}
-            onOptimistic={handleOptimistic}
-            onSent={handleSent}
-            onSendFailed={handleSendFailed}
-            autoFocus={searchParams.get('reply') === '1'}
-          />
+          <>
+            <LiveLocationBroadcaster conversationId={conversationId} />
+            <MessageComposer
+              conversationId={conversationId}
+              userId={user?.id ?? ''}
+              keyAvailable={keyAvailable}
+              replyTo={replyTo}
+              onCancelReply={() => setReplyTo(null)}
+              onOptimistic={handleOptimistic}
+              onSent={handleSent}
+              onSendFailed={handleSendFailed}
+              autoFocus={searchParams.get('reply') === '1'}
+            />
+          </>
         ) : (
           <div className="shrink-0 border-t border-border bg-muted px-4 py-3">
             <div className="flex items-start gap-2">

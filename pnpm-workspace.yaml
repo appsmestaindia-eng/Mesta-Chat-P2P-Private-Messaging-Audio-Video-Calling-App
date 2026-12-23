@@ -11,5 +11,3 @@ minimumReleaseAgeExclude:
   - miaoda-react-devkit
 strictDepBuilds: false
 trustLockfile: true
-allowBuilds:
-  esbuild: set this to true or false

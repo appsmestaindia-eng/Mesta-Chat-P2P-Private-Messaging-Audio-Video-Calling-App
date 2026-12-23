@@ -1,11 +1,14 @@
 import { playRecordCancel, playRecordStart, playRecordStop } from '@/lib/sounds';
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
+  Camera,
   Clock,
   Loader2,
   Lock,
+  MapPin,
   Mic,
   Paperclip,
+  Plus,
   Send,
   Smile,
   Square,
@@ -33,6 +36,8 @@ import { createScheduledMessage } from '@/services/scheduledMessages';
 import { ScheduleMessageDialog } from './ScheduleMessageDialog';
 import { sendMessage } from '@/services/api';
 import { scheduleMessage } from '@/services/chatTools';
+import { LocationShareDialog } from './LocationShareDialog';
+import { encryptLocation, type LocationPayload } from '@/lib/location';
 import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
 import { uploadEncryptedMedia } from '@/services/storage';
 import { fetchDirectPeer } from '@/services/api';
@@ -81,6 +86,9 @@ export function MessageComposer({
   autoFocus = false,
 }: MessageComposerProps) {
   const [text, setText] = useState('');
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   const longPressTimer = useRef<number | null>(null);
   const longPressFired = useRef(false);
@@ -522,6 +530,51 @@ export function MessageComposer({
   const busy = sending || uploading;
   const canSend = keyAvailable && text.trim().length > 0 && !busy;
 
+  /**
+   * A location is an ordinary E2EE message: the payload is encrypted with the
+   * conversation key before it leaves the device, and `preview_text` carries
+   * only the word "Location" so no coordinate reaches a plaintext column or a
+   * lock-screen preview.
+   */
+  const handleShareLocation = async (payload: LocationPayload) => {
+    const messageId = crypto.randomUUID();
+    const tempId = `temp-${messageId}`;
+    const replyId = replyTo?.id ?? null;
+    onOptimistic({
+      id: tempId,
+      conversation_id: conversationId,
+      sender_id: userId,
+      ciphertext: '',
+      iv: '',
+      msg_type: 'location',
+      media_path: null,
+      media_meta: null,
+      reply_to_id: replyId,
+      created_at: new Date().toISOString(),
+      expires_at: null,
+      deleted_for_everyone: false,
+      edited_at: null,
+      optimistic_plaintext: null,
+    } as unknown as Message);
+    onCancelReply();
+    try {
+      const { ciphertext, iv } = await encryptLocation(conversationId, payload);
+      const row = await sendMessage({
+        id: messageId,
+        conversation_id: conversationId,
+        ciphertext,
+        iv,
+        msg_type: 'location',
+        reply_to_id: replyId,
+        preview_text: 'Location',
+      });
+      onSent(row, tempId);
+    } catch (err) {
+      onSendFailed(tempId);
+      throw err;
+    }
+  };
+
   return (
     <>
     <div className="shrink-0 border-t border-border bg-background pb-[var(--inset-bottom)]">
@@ -711,18 +764,73 @@ export function MessageComposer({
           className="hidden"
           onChange={(event) => void handleFile(event)}
         />
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(event) => void handleFile(event)}
+        />
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-11 w-11 shrink-0"
-          onClick={() => fileRef.current?.click()}
-          disabled={!keyAvailable || busy || recording}
-          aria-label="Attach a file"
-        >
-          {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Paperclip className="h-5 w-5" />}
-        </Button>
+        {text.trim().length === 0 && (
+          <>
+            <Popover open={attachOpen} onOpenChange={setAttachOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-11 w-11 shrink-0"
+                  disabled={!keyAvailable || busy || recording}
+                  aria-label="Add an attachment"
+                >
+                  {uploading ? (
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  ) : (
+                    <Plus className="h-5 w-5" />
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="start" className="w-44 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    setLocationOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted"
+                >
+                  <MapPin className="h-4 w-4 text-primary" />
+                  Location
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    fileRef.current?.click();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted"
+                >
+                  <Paperclip className="h-4 w-4 text-muted-foreground" />
+                  Attachments
+                </button>
+              </PopoverContent>
+            </Popover>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-11 w-11 shrink-0"
+              onClick={() => cameraRef.current?.click()}
+              disabled={!keyAvailable || busy || recording}
+              aria-label="Take a photo"
+            >
+              <Camera className="h-5 w-5" />
+            </Button>
+          </>
+        )}
 
         <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
           <PopoverTrigger asChild>
@@ -831,6 +939,13 @@ export function MessageComposer({
           onCancelReply();
           toast.success('Message scheduled.');
         }}
+      />
+
+      <LocationShareDialog
+        conversationId={conversationId}
+        open={locationOpen}
+        onOpenChange={setLocationOpen}
+        onShare={handleShareLocation}
       />
 
       <DirectTransferDialog

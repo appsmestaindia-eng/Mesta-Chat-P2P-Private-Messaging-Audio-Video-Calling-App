@@ -38,6 +38,7 @@ const TYPE_PREVIEW: Record<MessageType, string> = {
   voice: 'Voice message',
   gif: 'GIF',
   system: 'System message',
+  location: 'Location',
 };
 
 function initials(name: string): string {
