@@ -59,10 +59,13 @@ async function trySend(item: PendingReply): Promise<boolean> {
       msg_type: 'text',
     });
     return true;
-  } catch {
-    // A duplicate primary key means this exact reply already landed — that is
-    // success, not failure.
-    return true;
+  } catch (err) {
+    // `sendMessage` already treats a duplicate primary key as success and
+    // returns the stored row, so anything thrown here is a real failure: the
+    // message did not reach the database. Keep it queued and never report it as
+    // sent — a false "Reply sent." is worse than a visible failure.
+    console.error('[reply] send failed:', err);
+    return false;
   }
 }
 
@@ -76,7 +79,12 @@ async function drain(): Promise<void> {
       continue;
     }
     item.attempts += 1;
-    if (item.attempts < MAX_ATTEMPTS) still.push(item);
+    if (item.attempts < MAX_ATTEMPTS) {
+      still.push(item);
+    } else {
+      // Out of retries. Say so instead of leaving the user believing it landed.
+      toast.error('Reply not delivered. Open the chat to send it.');
+    }
   }
   pending.length = 0;
   pending.push(...still);

@@ -1,11 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
-import {
-  buildFcmMessage,
-  channelForCategory,
-  isDeadToken,
-  parseServiceAccount,
-} from '../_shared/fcm.ts';
+import { loadOneSignalConfig, sendOneSignal } from '../_shared/onesignal.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -140,130 +135,13 @@ function mediaTypeOf(msgType: string, meta: MediaMeta | null): string {
 }
 
 // ------------------------------------------------------------ FCM (HTTP v1)
+// Web Push and OneSignal are separate transports. A phone running the APK has
+// no service-worker subscription, so without the OneSignal branch it would be
+// unreachable while the browser on the same account kept working.
 //
-// Web Push and FCM are separate transports. A phone running the APK has no
-// service-worker subscription, so without this branch it would be unreachable
-// while the browser on the same account kept working.
-
-interface FcmConfig {
-  projectId: string;
-  clientEmail: string;
-  privateKey: string;
-}
-
-let cachedFcmToken: { token: string; expiresAt: number } | null = null;
-
-function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function pemToDer(pem: string): Uint8Array {
-  const body = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/, '')
-    .replace(/-----END PRIVATE KEY-----/, '')
-    .replace(/\s+/g, '');
-  const binary = atob(body);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-async function fcmAccessToken(config: FcmConfig): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  if (cachedFcmToken && cachedFcmToken.expiresAt > now + 60) return cachedFcmToken.token;
-
-  const header = base64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
-  const claim = base64url(
-    new TextEncoder().encode(
-      JSON.stringify({
-        iss: config.clientEmail,
-        scope: 'https://www.googleapis.com/auth/firebase.messaging',
-        aud: 'https://oauth2.googleapis.com/token',
-        iat: now,
-        exp: now + 3600,
-      }),
-    ),
-  );
-  const unsigned = `${header}.${claim}`;
-  const key = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToDer(config.privateKey),
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const signature = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    key,
-    new TextEncoder().encode(unsigned),
-  );
-  const assertion = `${unsigned}.${base64url(new Uint8Array(signature))}`;
-
-  const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion,
-    }),
-  });
-  const payload = (await response.json()) as { access_token?: string; error_description?: string };
-  if (!response.ok || !payload.access_token) {
-    throw new Error(payload.error_description ?? `FCM token exchange failed (${response.status})`);
-  }
-  cachedFcmToken = { token: payload.access_token, expiresAt: now + 3300 };
-  return payload.access_token;
-}
-
-async function loadFcmConfig(admin: {
-  from: (table: string) => {
-    select: (columns: string) => {
-      eq: (column: string, value: unknown) => {
-        maybeSingle: () => Promise<{ data: Record<string, unknown> | null }>;
-      };
-    };
-  };
-}): Promise<FcmConfig | null> {
-  const { data } = await admin
-    .from('fcm_credentials')
-    .select('enabled, project_id, client_email, private_key')
-    .eq('id', true)
-    .maybeSingle();
-  if (!data || data.enabled !== true) return null;
-  return parseServiceAccount(
-    JSON.stringify({
-      project_id: data.project_id,
-      client_email: data.client_email,
-      private_key: data.private_key,
-    }),
-  );
-}
-
-async function sendFcm(
-  config: FcmConfig,
-  message: unknown,
-): Promise<{ ok: boolean; status: number; body: string }> {
-  try {
-    const token = await fcmAccessToken(config);
-    const response = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(message),
-      },
-    );
-    return {
-      ok: response.ok,
-      status: response.status,
-      body: response.ok ? '' : (await response.text()).slice(0, 300),
-    };
-  } catch (err) {
-    return { ok: false, status: 0, body: err instanceof Error ? err.message : String(err) };
-  }
-}
+// The direct-FCM path (service-account JWT, per-token fan-out, dead-token
+// revocation) was removed when the Android band moved to OneSignal. OneSignal
+// targets a user through `external_id`, so there is no token to rotate.
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -353,37 +231,20 @@ Deno.serve(async (req) => {
     if (!caller) return json({ error: 'Unauthorized' }, 401);
     const chatId = body.conversation_id ?? body.chatId ?? null;
     if (!chatId) return json({ error: 'conversation_id is required' }, 400);
-    const { data: ownTokens } = await admin
-      .from('fcm_tokens')
-      .select('id, token')
-      .eq('user_id', caller.id)
-      .is('revoked_at', null);
-    if (!ownTokens?.length) return json({ ok: true, delivered: 0 });
-    const readConfig = await loadFcmConfig(admin);
-    let readDelivered = 0;
-    for (const row of ownTokens) {
-      const message = buildFcmMessage({
-        token: row.token,
-        title: '',
-        body: '',
-        data: { type: 'conversation_read', chatId, recipientId: userId },
-        channelId: 'mesta_messages',
-        priority: 'high',
-        ttlSeconds: 3600,
-        tag: `read:${chatId}`,
-        visibility: 'private',
-        sound: 'default',
-      });
-      const result = await sendFcm(readConfig, message);
-      if (result.ok) readDelivered += 1;
-      else if (isDeadToken(result.status, result.body)) {
-        await admin
-          .from('fcm_tokens')
-          .update({ revoked_at: new Date().toISOString() })
-          .eq('id', row.id);
-      }
-    }
-    return json({ ok: true, delivered: readDelivered });
+    // Read sync carries no content, so it is a silent data-only push to the
+    // user's own devices. OneSignal targets the user, not a token.
+    const readConfig = await loadOneSignalConfig(admin);
+    if (!readConfig) return json({ ok: true, delivered: 0, reason: 'onesignal_not_configured' });
+    const readResult = await sendOneSignal(readConfig, {
+      externalId: caller.id,
+      headings: '',
+      contents: '',
+      data: { type: 'conversation_read', chatId, recipientId: caller.id },
+      androidChannelId: 'mesta_chat_messages_v4',
+      ttlSeconds: 3600,
+      collapseId: `read:${chatId}`,
+    });
+    return json({ ok: true, delivered: readResult.ok ? 1 : 0 });
   }
 
   const { data: keys } = await admin
@@ -1072,7 +933,11 @@ Deno.serve(async (req) => {
       .eq('user_id', userId)
       .is('revoked_at', null);
 
-    if (!subs?.length && !fcmTokens?.length) {
+    // OneSignal targets the user through `external_id`, so a device that never
+    // wrote an `fcm_tokens` row is still reachable. Only treat the recipient as
+    // having no device when every transport is empty.
+    const osConfig = await loadOneSignalConfig(admin);
+    if (!subs?.length && !fcmTokens?.length && !osConfig) {
       await admin
         .from('notification_deliveries')
         .update({ status: 'skipped', reason: 'no_subscription' })
@@ -1167,138 +1032,140 @@ Deno.serve(async (req) => {
       }
     }
 
-    // FCM fan-out. Same title, body and redaction decision as Web Push — the
-    // privacy rule is applied once, before either transport is touched.
-    if (fcmTokens?.length) {
-      const config = await loadFcmConfig(admin);
-      if (config) {
-        const channelId = channelForCategory(copy.pref);
-        const isCall = channelId === 'mesta_calls';
-        // Every value must be a string: FCM rejects a data payload containing
-        // numbers or booleans, and the app reads these keys verbatim.
-        const pushType =
-          category === 'call_end'
-            ? 'call_ended'
-            : isCall
-              ? missedCall
-                ? 'missed_call'
-                : 'call'
-              : 'message';
-        const isVideoCall = copy.pref === 'video_calls';
-        // Privacy is applied per recipient, once, before either transport.
-        const showPreview = !prefs.hide_content_on_lock_screen;
-        const showSender = !prefs.hide_content_on_lock_screen;
-        let data: Record<string, string>;
+    // OneSignal fan-out. Same title, body and redaction decision as Web Push —
+    // the privacy rule is applied once, before either transport is touched.
+    if (osConfig) {
+      const isCall = copy.pref === 'audio_calls' || copy.pref === 'video_calls';
+      const pushType =
+        category === 'call_end'
+          ? 'call_ended'
+          : isCall
+            ? missedCall
+              ? 'missed_call'
+              : 'call'
+            : 'message';
+      const isVideoCall = copy.pref === 'video_calls';
+      // Privacy is applied per recipient, once, before either transport.
+      const showPreview = !prefs.hide_content_on_lock_screen;
+      const showSender = !prefs.hide_content_on_lock_screen;
 
-        if (pushType === 'call_ended') {
-          // Minimal stop signal. The app only needs to know which call to
-          // dismiss, so nothing else is attached.
-          data = {
-            type: 'call_ended',
-            status: 'ended',
-            callId: callId ?? '',
-            chatId: conversationId ?? '',
-            recipientId: userId,
-            callerName: title,
-            callerAvatar: actorAvatar ?? '',
-            callType: isVideoCall ? 'video' : 'audio',
-            isGroupChat: isGroupChat ? 'true' : 'false',
-          };
-          if (groupCallId) {
-            data.groupCallId = groupCallId;
-            data.isGroup = 'true';
-          }
-        } else if (pushType === 'call') {
-          data = {
-            // The app routes on this: a group call joins by conversation, a 1:1
-            // call answers the already-ringing context.
-            type: isGroupChat ? 'group_call' : 'incoming_call',
-            callId: callId ?? '',
-            chatId: conversationId ?? '',
-            callerName: title,
-            callerAvatar: actorAvatar ?? '',
-            callType: isVideoCall ? 'video' : 'audio',
-            title,
-            body: isGroupChat
-              ? isVideoCall
-                ? 'Incoming group video call'
-                : 'Incoming group voice call'
-              : isVideoCall
-                ? 'Incoming video call'
-                : 'Incoming voice call',
-            callerId: actorId ?? '',
-            senderId: actorId ?? '',
-            senderName: pushSenderName,
-            recipientId: userId,
-            isGroup: isGroupChat ? 'true' : 'false',
-            isGroupChat: isGroupChat ? 'true' : 'false',
-            groupName: pushGroupName,
-            muted: recipientMuted ? 'true' : 'false',
-          };
-          // Only a group call has a group call id. A 1:1 call must not carry the
-          // key at all, or the app treats it as a group call.
-          if (groupCallId) data.groupCallId = groupCallId;
-        } else {
-          data = {
-            type: 'message',
-            chatId: conversationId ?? '',
-            title: showSender ? title : 'Mesta Chat',
-            body: showPreview ? body : 'New message',
-            // The app renders its own banner, so it needs the sender name and a
-            // preview string as separate keys rather than parsing the title.
-            senderName: showSender ? pushSenderName : 'Mesta Chat',
-            groupName: showSender ? pushGroupName : 'Mesta Chat',
-            bodyPreview: showPreview ? body : 'New message',
-            mediaType: pushMediaType,
-            senderId: actorId ?? '',
-            recipientId: userId,
-            isGroup: isGroupChat ? 'true' : 'false',
-            isGroupChat: isGroupChat ? 'true' : 'false',
-            secret: 'false',
-            senderAvatar: actorAvatar ?? '',
-            showPreview: showPreview ? 'true' : 'false',
-            showSender: showSender ? 'true' : 'false',
-            url: copy.url,
-            category: copy.pref,
-            messageId: messageId ?? '',
-            eventId: eventRow?.id ?? '',
-            redacted: redacted ? 'true' : 'false',
-            silent: silent ? 'true' : 'false',
-          };
-        }
+      // A redacted notification keeps its generic wording; otherwise the real
+      // sender name and the real preview travel to the shade.
+      const headings = showSender ? title : 'Mesta Chat';
+      const contents = showPreview ? body : 'New message';
 
-        for (const row of fcmTokens) {
-          const message = buildFcmMessage({
-            token: row.token,
-            title,
-            body,
-            data,
-            channelId,
-            priority: 'high',
-            // A call that arrives after it stopped ringing is worse than no
-            // notification at all, so calls expire quickly.
-            ttlSeconds: isCall ? 30 : 86400,
-            tag: copy.tag,
-            visibility: redacted || prefs.hide_content_on_lock_screen ? 'private' : 'public',
-            sound: isCall ? 'ringtone' : 'default',
-          });
-          const result = await sendFcm(config, message);
-          if (result.ok) {
-            delivered += 1;
-            await admin
-              .from('fcm_tokens')
-              .update({ last_seen_at: new Date().toISOString() })
-              .eq('id', row.id);
-          } else if (isDeadToken(result.status, result.body)) {
-            await admin
-              .from('fcm_tokens')
-              .update({ revoked_at: new Date().toISOString() })
-              .eq('id', row.id);
-          } else {
-            lastError = `FCM ${result.status}: ${result.body}`;
-          }
-        }
+      let data: Record<string, string>;
+      let collapseId: string | undefined;
+      let ttlSeconds = 2419200;
+      let androidChannelId = 'mesta_chat_messages_v4';
+
+      if (pushType === 'call_ended') {
+        // Minimal stop signal. The app only needs to know which call to
+        // dismiss, so nothing else is attached. Same collapse id as the ring,
+        // so the stop replaces the ringing notification instead of stacking.
+        androidChannelId = 'mesta_chat_calls_v5';
+        ttlSeconds = 45;
+        collapseId = callId ?? undefined;
+        data = {
+          type: 'call_ended',
+          status: 'ended',
+          callId: callId ?? '',
+          chatId: conversationId ?? '',
+          recipientId: userId,
+          callerName: title,
+          callerAvatar: actorAvatar ?? '',
+          avatarUrl: actorAvatar ?? '',
+          callType: isVideoCall ? 'video' : 'audio',
+          isGroup: isGroupChat ? 'true' : 'false',
+          isGroupChat: isGroupChat ? 'true' : 'false',
+          deepLink: copy.url,
+        };
+        if (groupCallId) data.groupCallId = groupCallId;
+      } else if (pushType === 'call') {
+        androidChannelId = 'mesta_chat_calls_v5';
+        ttlSeconds = 45;
+        collapseId = callId ?? undefined;
+        data = {
+          // The app routes on this: a group call joins by conversation, a 1:1
+          // call answers the already-ringing context.
+          type: isGroupChat ? 'group_call' : 'incoming_call',
+          callId: callId ?? '',
+          chatId: conversationId ?? '',
+          callerName: title,
+          callerAvatar: actorAvatar ?? '',
+          avatarUrl: actorAvatar ?? '',
+          callType: isVideoCall ? 'video' : 'audio',
+          title,
+          body: isGroupChat
+            ? isVideoCall
+              ? 'Incoming group video call'
+              : 'Incoming group voice call'
+            : isVideoCall
+              ? 'Incoming video call'
+              : 'Incoming voice call',
+          callerId: actorId ?? '',
+          senderId: actorId ?? '',
+          senderName: pushSenderName,
+          recipientId: userId,
+          isGroup: isGroupChat ? 'true' : 'false',
+          isGroupChat: isGroupChat ? 'true' : 'false',
+          groupName: pushGroupName,
+          muted: recipientMuted ? 'true' : 'false',
+          deepLink: copy.url,
+        };
+        // Only a group call has a group call id. A 1:1 call must not carry the
+        // key at all, or the app treats it as a group call.
+        if (groupCallId) data.groupCallId = groupCallId;
+      } else {
+        data = {
+          type: 'message',
+          chatId: conversationId ?? '',
+          title: showSender ? title : 'Mesta Chat',
+          body: showPreview ? body : 'New message',
+          // The app renders its own banner, so it needs the sender name and a
+          // preview string as separate keys rather than parsing the title.
+          senderName: showSender ? pushSenderName : 'Mesta Chat',
+          groupName: showSender ? pushGroupName : 'Mesta Chat',
+          bodyPreview: showPreview ? body : 'New message',
+          mediaType: pushMediaType,
+          senderId: actorId ?? '',
+          recipientId: userId,
+          isGroup: isGroupChat ? 'true' : 'false',
+          isGroupChat: isGroupChat ? 'true' : 'false',
+          secret: 'false',
+          senderAvatar: actorAvatar ?? '',
+          avatarUrl: actorAvatar ?? '',
+          showPreview: showPreview ? 'true' : 'false',
+          showSender: showSender ? 'true' : 'false',
+          url: copy.url,
+          deepLink: copy.url,
+          category: copy.pref,
+          messageId: messageId ?? '',
+          eventId: eventRow?.id ?? '',
+          redacted: redacted ? 'true' : 'false',
+          silent: silent ? 'true' : 'false',
+        };
       }
+
+      const result = await sendOneSignal(osConfig, {
+        externalId: userId,
+        headings,
+        contents,
+        data,
+        androidChannelId,
+        ttlSeconds,
+        collapseId,
+      });
+
+      if (result.ok) {
+        delivered += 1;
+      } else {
+        lastError = `OneSignal ${result.status}: ${result.body}`;
+      }
+    } else {
+      // No app id or no REST key. Say so explicitly rather than reporting a
+      // bare `push_failed`, so the delivery row names the real cause.
+      lastError = 'onesignal_not_configured';
     }
 
     await admin
