@@ -44,6 +44,8 @@ export interface OneSignalResult {
 
 const ONESIGNAL_ENDPOINT = 'https://api.onesignal.com/notifications';
 
+const CHANNEL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * OneSignal has shipped two key generations that authenticate differently.
  * Current app keys (`os_v2_app_…`) use the `Key` scheme; legacy REST keys use
@@ -103,10 +105,18 @@ export async function sendOneSignal(
     headings: { en: input.headings },
     contents: { en: input.contents },
     data: input.data,
-    android_channel_id: input.androidChannelId,
     priority: input.priority ?? 10,
     ttl: input.ttlSeconds,
   };
+
+  // OneSignal's android_channel_id is the UUID of a channel created in the
+  // dashboard, not the app-local channel name the Android client uses. Sending
+  // a name makes OneSignal reject the entire request with 400, so the field is
+  // only included when a real channel UUID is configured. Otherwise it is
+  // omitted and OneSignal falls back to its default channel.
+  if (CHANNEL_UUID_RE.test(input.androidChannelId)) {
+    payload.android_channel_id = input.androidChannelId;
+  }
 
   // A collapse id replaces the previous notification with the same id. That is
   // right for a ringing call (a second ring must not stack) and for the stop
