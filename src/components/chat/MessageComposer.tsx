@@ -37,6 +37,7 @@ import { ScheduleMessageDialog } from './ScheduleMessageDialog';
 import { sendMessage } from '@/services/api';
 import { scheduleMessage } from '@/services/chatTools';
 import { LocationShareDialog } from './LocationShareDialog';
+import { InAppCamera } from './InAppCamera';
 import { encryptLocation, type LocationPayload } from '@/lib/location';
 import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
 import { uploadEncryptedMedia } from '@/services/storage';
@@ -88,6 +89,7 @@ export function MessageComposer({
   const [text, setText] = useState('');
   const [attachOpen, setAttachOpen] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   const longPressTimer = useRef<number | null>(null);
@@ -271,9 +273,15 @@ export function MessageComposer({
     void sendText();
   };
 
-  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
+    void handleFiles(picked);
+  };
+
+  // The camera hands over a File directly, so the upload path takes an array
+  // rather than an input event. Everything below is the original logic.
+  const handleFiles = async (picked: File[]) => {
     if (!picked.length) return;
 
     // Tell the other side what is being sent instead of leaving them on a
@@ -818,17 +826,6 @@ export function MessageComposer({
               </PopoverContent>
             </Popover>
 
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-11 w-11 shrink-0"
-              onClick={() => cameraRef.current?.click()}
-              disabled={!keyAvailable || busy || recording}
-              aria-label="Take a photo"
-            >
-              <Camera className="h-5 w-5" />
-            </Button>
           </>
         )}
 
@@ -875,6 +872,20 @@ export function MessageComposer({
             'max-h-[132px] focus-visible:ring-1 focus-visible:ring-ring',
           )}
         />
+
+        {text.trim().length === 0 && !recording && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-11 w-11 shrink-0"
+            onClick={() => setCameraOpen(true)}
+            disabled={!keyAvailable || busy}
+            aria-label="Open camera"
+          >
+            <Camera className="h-5 w-5" />
+          </Button>
+        )}
 
         {recording ? (
           <Button
@@ -939,6 +950,12 @@ export function MessageComposer({
           onCancelReply();
           toast.success('Message scheduled.');
         }}
+      />
+
+      <InAppCamera
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(file) => void handleFiles([file])}
       />
 
       <LocationShareDialog

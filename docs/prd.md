@@ -1,16 +1,17 @@
 # Requirements Document
 
 ## 1. Application Overview
-Mesta Chat is a privacy-focused web messaging platform featuring secure authentication, end-to-end encrypted messaging, peer-to-peer file transfer, an encrypted location sharing system with interactive map previews, a WhatsApp-style message composer, a stacked swipe-card Movements experience, and WebRTC calling with adaptive group layouts, active speaker detection, and resilient ICE/TURN server configuration. This release integrates interactive OpenFreeMap map rendering via MapLibre GL JS and end-to-end encrypted static and live location sharing into individual and group chats without third-party proprietary mapping APIs or plaintext coordinate exposure.
+Mesta Chat is a privacy-focused web messaging platform featuring secure authentication, end-to-end encrypted messaging, peer-to-peer file transfer, an in-app full-screen camera system, an encrypted in-app location sharing system with interactive map previews, a WhatsApp-style message composer, stacked swipe-card Movements, and WebRTC calling. This release introduces an integrated in-app camera interface (photo and video modes, front/rear switching, flash controls, pre-send preview) accessible directly from the chat composer, and consolidates the OpenFreeMap-powered in-app location sharing workflow without launching external applications or exposing plaintext coordinates.
 
 ## 2. User & Usage Scenarios
 - **General Users**:
-  - Authenticate, engage in direct and group end-to-end encrypted chats, and transfer files peer-to-peer.
-  - Access a streamlined attachment menu via a dedicated Plus (+) button to send device attachments or access location sharing.
-  - Share current GPS location, pick a manual point on an interactive map, or broadcast live location for predefined durations (15 minutes, 1 hour, 8 hours) with recipient map previews, all secured by zero-knowledge end-to-end encryption.
+  - Authenticate, participate in direct and group end-to-end encrypted chats, and transfer files peer-to-peer.
+  - Launch an in-app full-screen camera directly from the chat composer to capture photos or record standard videos, preview captured media, and send directly to the active conversation.
+  - Access a streamlined attachment menu via the Plus (+) button to send device attachments or open the in-app map modal.
+  - Share current GPS coordinates, pick a manual point on an in-app OpenFreeMap view, or broadcast live location for predefined durations (15m, 1h, 8h) with in-chat previews, all secured by zero-knowledge end-to-end encryption.
   - Participate in 1-on-1 and group WebRTC calls across restrictive NAT environments using backend-generated TURN relay credentials.
 - **Super Admins**:
-  - Inspect platform metrics, manage user accounts, review security logs, and monitor TURN relay health and server readiness without exposing permanent secrets.
+  - Inspect platform metrics, manage user accounts, review security logs, and monitor TURN relay health and server readiness.
 
 ## 3. Page Structure & Functional Specifications
 
@@ -26,23 +27,30 @@ Mesta Chat
 │   ├── Navigation
 │   │   ├── Chats Module
 │   │   │   ├── Direct & Group Conversation Channels
-│   │   │   ├── Message Composer (WhatsApp-Style Icon Toggling)
+│   │   │   ├── Message Composer
+│   │   │   │   ├── Plus (+) Attachment Button
+│   │   │   │   ├── Text Input Field
+│   │   │   │   ├── Camera Icon Button
+│   │   │   │   ├── Microphone / Voice Recording Button
+│   │   │   │   └── Dynamic Send Button
+│   │   │   ├── In-App Full-Screen Camera Interface
+│   │   │   │   ├── Photo & Video Mode Toggle
+│   │   │   │   ├── Front / Rear Lens Switcher
+│   │   │   │   ├── Flash Control (On / Off)
+│   │   │   │   ├── Shutter & Record Controls (Start / Stop)
+│   │   │   │   ├── Gallery Thumbnail & Picker Access
+│   │   │   │   └── Media Pre-Send Preview & Confirm
 │   │   │   ├── Attachment Action Menu (Location, Attachments)
-│   │   │   ├── Location Sharing Interface (MapLibre GL JS / OpenFreeMap)
+│   │   │   ├── In-App Location Interface (MapLibre GL JS / OpenFreeMap)
 │   │   │   │   ├── Current Location Sender
 │   │   │   │   ├── Manual Map Point Picker
 │   │   │   │   └── Live Location Session Manager (15m, 1h, 8h)
-│   │   │   ├── Chat Message List (In-Chat Encrypted Map Previews)
+│   │   │   ├── Chat Message List (In-Chat Encrypted Map & Media Previews)
 │   │   │   ├── P2P File Transfer System
 │   │   │   └── Voice & Emoji Controls
 │   │   ├── Find Friends Module
 │   │   ├── Calls Module
-│   │   │   ├── Two-Person Video Call Layout
-│   │   │   ├── Adaptive Group Video Grid
-│   │   │   ├── Active Speaker Indicators & Controls
-│   │   │   ├── Network Diagnostics & Alerts
-│   │   │   └── WebRTC Candidate & Connection Diagnostics
-│   │   ├── Movements Module (Stacked Swipe Cards, Camera/Gallery, Expiration)
+│   │   ├── Movements Module
 │   │   └── Profile Module
 │   ├── Notification Center
 │   └── Settings Module
@@ -51,75 +59,74 @@ Mesta Chat
     ├── Security & Audit Logs
     ├── Reports & Moderation
     └── System & Configuration
-        ├── Platform Settings
-        ├── Legacy Key Management (turn_servers, ice_fallback_servers)
-        └── Production TURN Status & Health Diagnostic Summary
 ```
 
 ### 3.1 Authentication & Top Header
 - **Top Header**: Renders platform branding, notification indicator, and settings access.
 - **Authentication**: Supports registration with username validation, email OTP verification, password login, and account recovery.
 
-### 3.2 Chats Module & Location Sharing
-- **WhatsApp-Style Message Composer**:
-  - **Idle State (Empty Text Input)**: Displays the Plus (+) button on the left and the Camera icon on the right, alongside the Microphone voice-recording button.
-  - **Active State (Text Entered)**: Hides both Plus (+) and Camera icons immediately; displays the Send button in place of the primary action.
-  - **State Restoration**: Clearing the text input restores the Plus (+) and Camera icons instantly without altering composer layout, fonts, or styling.
+### 3.2 Chats Module: Composer, Camera & Location
+- **Message Composer Layout & Toggling**:
+  - **Layout**: Plus (+) button situated on the left, followed by the text input field, Camera icon situated immediately to the left of the Microphone button, and the Microphone button on the far right.
+  - **Idle State (Empty Text Input)**: Displays Plus (+), Camera icon, and Microphone button.
+  - **Active State (Text Entered)**: Hides Plus (+) and Camera icons; replaces the Microphone button with the Send button.
+  - **Restoration**: Clearing the input field restores Plus (+), Camera, and Microphone buttons immediately.
+  - **Voice Messages**: Preserves existing press-to-record voice message capabilities when the Microphone button is visible.
+- **In-App Full-Screen Camera**:
+  - **Activation**: Tapping the Camera icon in individual or group chats opens the in-app full-screen camera view without launching external camera applications.
+  - **Modes**: Provides standard Photo mode and Video mode. Does not implement Video Note.
+  - **Camera Controls**:
+    - Switch between front and rear cameras.
+    - Toggle flash state (On / Off) where hardware support is available.
+    - Shutter button to capture a photo or start/stop video recording.
+    - Integrated gallery preview thumbnail to open device media selection directly from the camera screen.
+  - **Pre-Send Preview**: Displays captured photo or recorded video for user review with options to retake, cancel, or confirm and send directly to the active chat.
 - **Attachment Menu**:
-  - Tapping the Plus (+) button opens a dual-option action menu:
-    1. **Location**: Launches the Map and Location Sharing modal.
-    2. **Attachments**: Triggers the existing file and media gallery picker.
-- **Map & Location Sharing Interface**:
-  - **Map Engine**: Uses MapLibre GL JS styled with OpenFreeMap vector tiles (https://tiles.openfreemap.org/styles/liberty). Does not invoke Google Maps APIs or billable map services.
-  - **Current Location**: Fetches device GPS coordinates using browser/device geolocation permissions and shares an encrypted static coordinate pin.
-  - **Manual Location Picker**: Allows the user to pan/zoom the map, position a pinpoint marker manually, and send the selected coordinate.
-  - **Live Location Sharing**:
-    - Configurable duration options: 15 minutes, 1 hour, or 8 hours.
-    - Actively streams updated coordinates through the encrypted channel while active.
-    - Provides an explicit [Stop Sharing] control visible both in the chat bubble and the session manager.
-- **Chat Location Previews**:
-  - Renders decrypted coordinates inside an embedded static MapLibre map preview within the chat message stream for both individual and group conversations.
-  - Displays live location status, active participant markers, and time remaining for active live location broadcasts.
-- **P2P File Transfer & Media**: Preserves existing file, image, audio, video, document, and voice-recording capabilities.
+  - Tapping the Plus (+) button opens a dual-option action menu: [Location] and [Attachments].
+  - Selecting [Attachments] opens the standard file and media picker.
+- **In-App OpenFreeMap Location Flow**:
+  - **In-App View**: Opens as an in-app full-screen view or in-app modal powered by MapLibre GL JS and OpenFreeMap vector tiles (https://tiles.openfreemap.org/styles/liberty). Never redirects to external browsers or third-party map applications.
+  - **Current Location**: Fetches device GPS coordinates upon explicit user selection and sends an encrypted coordinate pin.
+  - **Manual Location Picker**: Allows panning and zooming the in-app map to place a pin manually and send the selected coordinate.
+  - **Live Location Sharing**: Supports sharing live coordinates for 15 minutes, 1 hour, or 8 hours with an explicit [Stop Sharing] button.
+  - **In-Chat Map Previews**: Renders decrypted coordinates in an embedded map preview card inside the chat stream for both individual and group chats.
 
 ### 3.3 WebRTC Calls, Movements, & Admin Modules
-- **Calls Module**: 1-on-1 floating picture-in-picture, adaptive grid for groups, ICE configuration resolver with dynamic TURN relay credentials, and connection candidate diagnostics.
-- **Movements Module**: Vertical card stack feed with 24-hour expiration, segmented progress, and viewer lists.
-- **Super Admin Panel**: User and security management, platform settings, and sanitized TURN server readiness dashboard.
+- **Calls Module**: 1-on-1 and group WebRTC calls with adaptive layouts and backend TURN relay credentialing.
+- **Movements Module**: Card stack feed with 24-hour expiration.
+- **Super Admin Panel**: User management, audit logs, and TURN server health diagnostics.
 
 ## 4. Business Rules & Core Logic
-1. **Zero Plaintext Coordinates & Mandatory E2EE**: All location payloads (latitude, longitude, custom location labels, accuracy, and live location coordinate streams) must be encrypted client-side using the existing Mesta Chat E2EE protocol prior to transmission. Database records must never store unencrypted coordinate fields.
-2. **Group Location Encryption**: Group chat location messages must use existing group ratchet/key distribution mechanisms so that only authorized group members can decrypt and render coordinates.
-3. **Map Tile Isolation**: OpenFreeMap tiles are used strictly for visual rendering via MapLibre GL JS on the client side. No user identifiers, GPS coordinates, or chat metadata may be appended to tile requests.
-4. **Explicit Geolocation Permissions**: Geolocation retrieval must only occur after explicit user interaction (selecting Current Location or initiating Live Location). No background location tracking without an active live session.
-5. **Live Location Expiration & Termination**: Live location updates must terminate immediately upon manual cancellation by the sender or upon expiration of the chosen duration (15m, 1h, 8h).
-6. **Single ICE Authority & Secret Isolation**: Backend Edge Functions generate ephemeral TURN credentials; permanent secrets must never be exposed to client bundles or public endpoints.
-7. **Composer Input Reactivity**: The composer's input state directly drives icon visibility: `isInputEmpty === true` renders Plus and Camera; `isInputEmpty === false` hides them and renders the Send button.
+1. **In-App Execution Guarantee**: Both camera capture and map rendering must operate entirely within Mesta Chat interfaces; at no point should the user be redirected to external system camera apps, native map applications, or external browser URLs.
+2. **Zero Plaintext Coordinates & Mandatory E2EE**: All location payloads (static coordinates, manual pins, live location streams) and media payloads must be encrypted client-side using the existing Mesta Chat E2EE protocol before transmission. Database records must never store unencrypted coordinate fields.
+3. **Explicit Permissions Handling**: Camera and GPS permissions must be requested only upon explicit user triggers (tapping the Camera icon, tapping Current Location, or initiating Live Location). If permission is denied, fallback guidance is displayed without crashing the active chat.
+4. **Composer State Consistency**: The message composer must react dynamically to text input state changes without altering surrounding UI fonts, colors, padding, or theme styles.
+5. **Live Location Termination**: Live location updates must immediately stop upon user tap on [Stop Sharing] or upon elapsed duration expiry (15m, 1h, 8h).
 
 ## 5. Exceptions & Boundary Cases
 
 | Scenario | Condition | Handling |
 | :--- | :--- | :--- |
-| Location Permission Denied | User denies browser or device GPS permission | Display an inline toast notification requesting location permissions; do not broadcast coordinates. |
-| GPS Signal Timeout / Unavailable | Device cannot acquire a valid GPS fix within timeout window | Prompt user to retry or switch to Manual Location selection on the map. |
-| Live Location Session Expiry | Active sharing duration (15m, 1h, 8h) reaches zero | Automatically terminate background GPS polling and update chat bubble to [Live location ended]. |
-| Offline During Live Location | Network drops while live location is active | Pause outgoing coordinate updates; resume transmission upon network reconnection if duration has not expired. |
-| OpenFreeMap Tile Fetch Error | Network error or tile server unreachable | Render fallback grid with error notice and display raw decrypted coordinates in copyable format without crashing chat. |
-| Unauthorized Group Member Key Missing | User removed from group attempts to read location message | Decryption fails gracefully; message remains unreadable without valid group cryptographic keys. |
+| Camera Permission Denied | User denies camera access permissions | Display an in-app prompt explaining that camera access is required, offering an option to open device settings or cancel. |
+| Camera Hardware Busy / Unavailable | Device camera is occupied by another process | Show an inline error message and allow returning to the chat composer or selecting media from gallery. |
+| Video Recording Interruption | Device storage runs out or call incoming during recording | Finalize recorded portion gracefully, present pre-send preview, or prompt user if recording is unusable. |
+| Location Permission Denied | User denies geolocation permission | Display an inline toast notice requesting GPS access; do not broadcast coordinates. |
+| GPS Signal Timeout | Device fails to acquire GPS fix within timeout window | Prompt user to retry or switch to the in-app Manual Location picker. |
+| Map Tile Server Unreachable | Tile server connectivity failure | Render fallback coordinate preview with retry option without interrupting chat messaging. |
 
 ## 6. Acceptance Criteria
-1. In both individual and group chats, the message composer displays the Plus (+) and Camera icons when text input is empty, and swaps them for the Send button when text is entered.
-2. Tapping the Plus (+) button opens an attachment menu containing exactly two options: [Location] and [Attachments].
-3. Selecting [Attachments] opens the existing file/gallery picker without regression to existing document, image, or video sharing.
-4. Selecting [Location] opens the MapLibre GL JS map styled with `https://tiles.openfreemap.org/styles/liberty` without making any requests to Google Maps APIs.
-5. Users can successfully send their Current Location, select and send a Manual Location on the map, and initiate Live Location sharing for 15 minutes, 1 hour, or 8 hours.
-6. Active live location broadcasts can be stopped immediately via the [Stop Sharing] button.
-7. All location coordinates and updates are encrypted before transmission and decrypted only on recipient devices using the existing E2EE architecture.
-8. Location messages render an interactive or static map preview tile directly inside the chat feed for authorized participants.
-9. WebRTC calling, TURN relay diagnostics, P2P file transfers, and Movements continue to function without regression.
+1. The chat composer displays the Plus (+) button on the left, the Camera icon immediately to the left of the Microphone button, and the Microphone button on the right when text input is empty.
+2. Entering text in the composer hides both Plus (+) and Camera icons and replaces the Microphone button with the Send button; clearing the text restores all original icons.
+3. Tapping the Camera icon inside individual and group chats opens the in-app full-screen camera interface without launching external camera applications.
+4. The in-app camera supports toggling between Photo and Video modes, switching front/rear lenses, toggling flash on/off, recording start/stop, and selecting media from the gallery preview thumbnail.
+5. Photos captured and videos recorded via the in-app camera can be previewed and sent directly to the current chat.
+6. Tapping Plus (+) -> [Location] opens an in-app OpenFreeMap modal via MapLibre GL JS without redirecting to external browser tabs or map apps.
+7. Users can share Current Location, Manual Location, and Live Location (15m, 1h, 8h) with functional [Stop Sharing] controls in both individual and group chats.
+8. All location coordinates and camera media are encrypted client-side via E2EE prior to transmission and render properly in the recipient chat stream.
+9. Existing text messaging, voice messages, file attachments, Movements, and WebRTC calls continue to operate without regression.
 
 ## 7. Out of Scope (Current Release)
-1. Integration with Google Maps API, Mapbox commercial services, or proprietary location SDKs.
-2. Turn-by-turn navigation or routing directions inside the map view.
-3. Continuous background location tracking outside of active live location sharing sessions.
-4. Geofencing alerts or proximity notifications between chat participants.
+1. WhatsApp-style circular Video Notes (short hold-to-record circular video snippets).
+2. Built-in photo filtering, stickers, doodle drawing tools, or advanced media editing inside the camera preview.
+3. Third-party proprietary map API integrations (Google Maps, Mapbox commercial SDKs).
+4. Turn-by-turn navigation routing inside the in-app map view.
