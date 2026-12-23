@@ -45,6 +45,17 @@ export interface OneSignalResult {
 const ONESIGNAL_ENDPOINT = 'https://api.onesignal.com/notifications';
 
 /**
+ * OneSignal has shipped two key generations that authenticate differently.
+ * Current app keys (`os_v2_app_…`) use the `Key` scheme; legacy REST keys use
+ * `Basic`. Sending the wrong scheme returns a 401 that is indistinguishable
+ * from a revoked key, so the scheme is derived from the key's own shape instead
+ * of being assumed. The key value is never logged.
+ */
+function authSchemeFor(restApiKey: string): 'Key' | 'Basic' {
+  return restApiKey.startsWith('os_v2_app_') ? 'Key' : 'Basic';
+}
+
+/**
  * Reads an environment secret. Returns '' when the runtime has no `Deno`
  * (unit tests) or the variable is unset/blank, so a missing secret degrades to
  * the database value instead of throwing.
@@ -107,7 +118,7 @@ export async function sendOneSignal(
     const response = await fetch(ONESIGNAL_ENDPOINT, {
       method: 'POST',
       headers: {
-        Authorization: `Key ${config.restApiKey}`,
+        Authorization: `${authSchemeFor(config.restApiKey)} ${config.restApiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),

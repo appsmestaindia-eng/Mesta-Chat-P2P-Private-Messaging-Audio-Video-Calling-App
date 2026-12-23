@@ -711,6 +711,10 @@ Deno.serve(async (req) => {
   const now = new Date();
   const nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
   const summary = { sent: 0, skipped: 0, failed: 0, dismissed: 0 };
+  // A `test` probe has no delivery row to record the provider's answer in, so
+  // the answer is returned to the caller instead. Never populated for real
+  // sends, and it never contains the key.
+  let probeError: string | null = null;
 
   // A dismissal carries no activity of its own — it only clears the tray.
   if (dismissTag) {
@@ -782,15 +786,33 @@ Deno.serve(async (req) => {
       }
     }
 
-    const { data: prefs } = await admin
+    const { data: prefsRow } = await admin
       .from('notification_preferences')
       .select('*')
       .eq('user_id', userId)
       .maybeSingle();
-    if (!prefs) {
+    // A `test` send is an explicit, authenticated probe. It must reach the
+    // provider even when the target has no preferences row — otherwise the
+    // probe can never prove the credential works. Every other category keeps
+    // the original gate.
+    if (!prefsRow && category !== 'test') {
       await skip('no_preferences');
       continue;
     }
+    // Neutral defaults so the probe never dereferences a missing row.
+    const prefs = prefsRow ?? {
+      dnd_enabled: false,
+      dnd_start: null,
+      dnd_end: null,
+      quiet_hours_enabled: false,
+      quiet_hours_start: null,
+      quiet_hours_end: null,
+      notification_preview: 'plain',
+      sound_enabled: true,
+      vibration_enabled: true,
+      hide_content_on_lock_screen: false,
+      alert_sound: 'chime',
+    };
 
     const { data: categoryRow } = await admin
       .from('notification_category_settings')
@@ -825,11 +847,14 @@ Deno.serve(async (req) => {
           continue;
         }
       }
-      if (prefs.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
+      if (prefs?.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
         await skip('do_not_disturb');
         continue;
       }
-      if (prefs.quiet_hours_enabled && inWindow(nowMinutes, prefs.quiet_hours_start, prefs.quiet_hours_end)) {
+      if (
+        prefs?.quiet_hours_enabled &&
+        inWindow(nowMinutes, prefs.quiet_hours_start, prefs.quiet_hours_end)
+      ) {
         await skip('quiet_hours');
         continue;
       }
@@ -837,19 +862,26 @@ Deno.serve(async (req) => {
 
     // Claim the event. The unique index on (user_id, dedupe_key) is what stops
     // two devices — or the trigger and the client — from double-notifying.
-    const { data: claim, error: claimError } = await admin
-      .from('notification_deliveries')
-      .insert({
-        user_id: userId,
-        category: copy.pref,
-        dedupe_key: dedupeKey,
-        status: 'queued',
-      })
-      .select('id')
-      .maybeSingle();
-    if (claimError || !claim) {
-      summary.skipped += 1;
-      continue;
+    // The claim row has a foreign key to profiles. A `test` probe may target an
+    // external id that is not an account, so it skips the claim and its
+    // bookkeeping entirely — the response counts carry the outcome instead.
+    let claim: { id: string } | null = null;
+    if (category !== 'test') {
+      const { data: claimRow, error: claimError } = await admin
+        .from('notification_deliveries')
+        .insert({
+          user_id: userId,
+          category: copy.pref,
+          dedupe_key: dedupeKey,
+          status: 'queued',
+        })
+        .select('id')
+        .maybeSingle();
+      if (claimError || !claimRow) {
+        summary.skipped += 1;
+        continue;
+      }
+      claim = claimRow;
     }
 
       // When Plain Text is chosen, message notifications carry content descriptors
@@ -912,7 +944,7 @@ Deno.serve(async (req) => {
         .maybeSingle());
     }
 
-    if (eventRow?.id) {
+    if (eventRow?.id && claim) {
       await admin
         .from('notification_deliveries')
         .update({ event_id: eventRow.id })
@@ -938,10 +970,12 @@ Deno.serve(async (req) => {
     // having no device when every transport is empty.
     const osConfig = await loadOneSignalConfig(admin);
     if (!subs?.length && !fcmTokens?.length && !osConfig) {
-      await admin
-        .from('notification_deliveries')
-        .update({ status: 'skipped', reason: 'no_subscription' })
-        .eq('id', claim.id);
+      if (claim) {
+        await admin
+          .from('notification_deliveries')
+          .update({ status: 'skipped', reason: 'no_subscription' })
+          .eq('id', claim.id);
+      }
       summary.skipped += 1;
       continue;
     }
@@ -1161,24 +1195,28 @@ Deno.serve(async (req) => {
         delivered += 1;
       } else {
         lastError = `OneSignal ${result.status}: ${result.body}`;
+        if (category === 'test') probeError = lastError;
       }
     } else {
       // No app id or no REST key. Say so explicitly rather than reporting a
       // bare `push_failed`, so the delivery row names the real cause.
       lastError = 'onesignal_not_configured';
+      if (category === 'test') probeError = lastError;
     }
 
-    await admin
-      .from('notification_deliveries')
-      .update({
-        status: delivered > 0 ? 'sent' : 'failed',
-        reason: delivered > 0 ? null : 'push_failed',
-        error: delivered > 0 ? null : lastError,
-      })
-      .eq('id', claim.id);
+    if (claim) {
+      await admin
+        .from('notification_deliveries')
+        .update({
+          status: delivered > 0 ? 'sent' : 'failed',
+          reason: delivered > 0 ? null : 'push_failed',
+          error: delivered > 0 ? null : lastError,
+        })
+        .eq('id', claim.id);
+    }
     if (delivered > 0) summary.sent += 1;
     else summary.failed += 1;
   }
 
-  return json(summary);
+  return json(category === 'test' && probeError ? { ...summary, error: probeError } : summary);
 });
