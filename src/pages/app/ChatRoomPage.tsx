@@ -5,6 +5,15 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { ChatHeader } from '@/components/chat/ChatHeader';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  FORWARD_MAX_MESSAGES,
+  FORWARD_MAX_RECIPIENTS,
+  canForward,
+  formatReset,
+  forwardUsage,
+  recordForward,
+} from '@/lib/forwardLimit';
 import IncomingTransferListener from '@/components/chat/IncomingTransferListener';
 import { MessageBubble, type ReceiptState, type ReplyPreview } from '@/components/chat/MessageBubble';
 import { useGroupCall } from '@/contexts/GroupCallContext';
@@ -274,6 +283,14 @@ export default function ChatRoomPage() {
   const [shareTarget, setShareTarget] = useState<{ message: Message; body: string } | null>(null);
   const [forwardLoading, setForwardLoading] = useState(false);
   const [forwardSendingId, setForwardSendingId] = useState<string | null>(null);
+  // Multi-select forwarding. Selection is capped at FORWARD_MAX_MESSAGES and the
+  // recipient picker at FORWARD_MAX_RECIPIENTS; both limits are enforced here
+  // rather than only in the UI so a stale render cannot exceed them.
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [multiOpen, setMultiOpen] = useState(false);
+  const [multiTargets, setMultiTargets] = useState<string[]>([]);
+  const [multiSending, setMultiSending] = useState(false);
   const [deleting, setDeleting] = useState<Message | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -1473,10 +1490,17 @@ export default function ChatRoomPage() {
 
   const handleForward = async (targetId: string) => {
     if (!forwarding) return;
+    // One forward action, one unit of quota — the same rule the batch path uses.
+    const usage = forwardUsage();
+    if (usage.remaining <= 0) {
+      toast.error(`Forward limit reached. Try again in ${formatReset(usage.resetMs)}.`);
+      return;
+    }
     setForwardSendingId(targetId);
     try {
       const { ciphertext, iv } = await encryptMessage(targetId, forwarding.text);
       await sendMessage({ conversation_id: targetId, ciphertext, iv, msg_type: 'text' });
+      recordForward();
       toast.success('Message forwarded.');
       setForwarding(null);
     } catch (err) {
@@ -1485,6 +1509,98 @@ export default function ChatRoomPage() {
       setForwardSendingId(null);
     }
   };
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= FORWARD_MAX_MESSAGES) {
+        toast.error(`You can forward up to ${FORWARD_MAX_MESSAGES} messages at a time.`);
+        return prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const exitSelect = () => {
+    setSelectMode(false);
+    setSelectedIds([]);
+    setMultiOpen(false);
+    setMultiTargets([]);
+  };
+
+  const openMultiForward = async () => {
+    if (selectedIds.length === 0) return;
+    const usage = forwardUsage();
+    if (usage.remaining <= 0) {
+      toast.error(`Forward limit reached. Try again in ${formatReset(usage.resetMs)}.`);
+      return;
+    }
+    setMultiOpen(true);
+    setForwardLoading(true);
+    try {
+      const rows = await fetchConversationSummaries();
+      if (mountedRef.current) setForwardTargets(rows.filter((row) => row.id !== conversationId));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Conversations could not be loaded.');
+    } finally {
+      if (mountedRef.current) setForwardLoading(false);
+    }
+  };
+
+  const toggleMultiTarget = (id: string) => {
+    setMultiTargets((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= FORWARD_MAX_RECIPIENTS) {
+        toast.error(`You can forward to up to ${FORWARD_MAX_RECIPIENTS} chats at a time.`);
+        return prev;
+      }
+      return [...prev, id];
+    });
+  };
+
+  const handleMultiForward = async () => {
+    if (!multiTargets.length || !selectedIds.length) return;
+    const usage = forwardUsage();
+    if (usage.remaining <= 0) {
+      toast.error(`Forward limit reached. Try again in ${formatReset(usage.resetMs)}.`);
+      return;
+    }
+    setMultiSending(true);
+    try {
+      const picked = messages.filter((m) => selectedIds.includes(m.id));
+      let sent = 0;
+      for (const targetId of multiTargets) {
+        for (const message of picked) {
+          const body = texts[message.id];
+          // A message whose key is missing cannot be decrypted, so it is skipped
+          // rather than forwarded as an empty bubble.
+          if (!body) continue;
+          const { ciphertext, iv } = await encryptMessage(targetId, body);
+          await sendMessage({ conversation_id: targetId, ciphertext, iv, msg_type: 'text' });
+          sent += 1;
+        }
+      }
+      recordForward();
+      toast.success(
+        `Forwarded ${picked.length} message${picked.length === 1 ? '' : 's'} to ${multiTargets.length} chat${multiTargets.length === 1 ? '' : 's'}.`,
+      );
+      if (sent === 0) toast.error('Those messages could not be decrypted on this device.');
+      exitSelect();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'The messages could not be forwarded.');
+    } finally {
+      setMultiSending(false);
+    }
+  };
+
+  useEffect(() => {
+    const onSelect = () => {
+      setSelectMode(true);
+      setSelectedIds([]);
+    };
+    window.addEventListener('mesta:select-messages', onSelect);
+    return () => window.removeEventListener('mesta:select-messages', onSelect);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -1893,9 +2009,21 @@ export default function ChatRoomPage() {
                   data-message-id={message.id}
                   className={cn(
                     showSender ? 'mt-3' : 'mt-1',
+                    selectMode && 'flex items-start gap-2',
                     highlightId === message.id && 'mesta-jump-flash',
                   )}
                 >
+                  {selectMode && (
+                    <button
+                      type="button"
+                      onClick={() => toggleSelect(message.id)}
+                      className="mt-2 flex h-8 w-8 shrink-0 items-center justify-center"
+                      aria-label={selectedIds.includes(message.id) ? 'Deselect message' : 'Select message'}
+                    >
+                      <Checkbox checked={selectedIds.includes(message.id)} />
+                    </button>
+                  )}
+                  <div className={selectMode ? 'min-w-0 flex-1' : undefined}>
                   <MessageBubble
                     message={message}
                     text={texts[message.id] ?? null}
@@ -1935,6 +2063,7 @@ export default function ChatRoomPage() {
                       navigate(`/app/movements?story=${movementId}`)
                     }
                   />
+                  </div>
                 </div>
               </Fragment>
             );
@@ -2140,6 +2269,114 @@ export default function ChatRoomPage() {
                 );
               })}
             </ul>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {selectMode && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-card px-4 py-3">
+          <div className="mx-auto flex max-w-3xl items-center gap-3">
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">
+              {selectedIds.length} of {FORWARD_MAX_MESSAGES} selected
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={exitSelect}
+              className="shrink-0"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={() => void openMultiForward()}
+              disabled={selectedIds.length === 0}
+              className="shrink-0"
+            >
+              Forward
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Dialog
+        open={multiOpen}
+        onOpenChange={(next) => {
+          if (!next) {
+            setMultiOpen(false);
+            setMultiTargets([]);
+          }
+        }}
+      >
+        <DialogContent className="max-w-[calc(100%-2rem)] md:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-serif">Forward {selectedIds.length} messages</DialogTitle>
+            <DialogDescription>
+              Pick up to {FORWARD_MAX_RECIPIENTS} chats. Each message is re-encrypted with the key of
+              the chat it goes to.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-72 overflow-y-auto">
+            {forwardLoading && (
+              <p className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading conversations…
+              </p>
+            )}
+            {!forwardLoading && forwardTargets.length === 0 && (
+              <p className="py-4 text-sm text-muted-foreground">
+                There is no other conversation to forward these messages to yet.
+              </p>
+            )}
+            <ul className="divide-y divide-border">
+              {forwardTargets.map((target) => {
+                const name =
+                  target.type === 'group'
+                    ? target.title || 'Group conversation'
+                    : target.peer_display_name || target.peer_username || 'Direct message';
+                return (
+                  <li key={target.id}>
+                    <button
+                      type="button"
+                      onClick={() => toggleMultiTarget(target.id)}
+                      disabled={multiSending}
+                      className="flex min-h-14 w-full items-center gap-3 py-2 text-left transition-colors hover:bg-muted/60 disabled:opacity-60"
+                    >
+                      <Checkbox checked={multiTargets.includes(target.id)} />
+                      <Avatar className="h-10 w-10 shrink-0 border border-border">
+                        <AvatarImage
+                          src={
+                            avatarUrl(
+                              target.type === 'group' ? target.avatar_url : target.peer_avatar_url,
+                              80,
+                            ) ?? undefined
+                          }
+                          alt=""
+                        />
+                        <AvatarFallback className="bg-secondary text-xs text-secondary-foreground">
+                          {initials(name)}
+                        </AvatarFallback>
+                      </Avatar>
+                      <span className="min-w-0 flex-1 truncate text-sm font-medium">{name}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="flex items-center justify-between gap-3 pt-2">
+            <span className="text-xs text-muted-foreground">
+              {multiTargets.length} of {FORWARD_MAX_RECIPIENTS} chats
+            </span>
+            <Button
+              type="button"
+              onClick={() => void handleMultiForward()}
+              disabled={multiSending || multiTargets.length === 0}
+              className="gap-2"
+            >
+              {multiSending && <Loader2 className="h-4 w-4 animate-spin" />}
+              Send
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

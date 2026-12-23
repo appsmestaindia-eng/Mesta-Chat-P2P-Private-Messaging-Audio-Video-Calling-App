@@ -14,6 +14,7 @@ import {
   Settings,
   Loader2,
   LogOut,
+  CheckSquare,
   MoreVertical,
   Phone,
   Search,
@@ -597,6 +598,12 @@ export function ChatHeader({
             <DropdownMenuItem onSelect={() => setScheduledOpen(true)}>
               <CalendarClock className="mr-2 h-4 w-4" />
               Scheduled messages
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => window.dispatchEvent(new CustomEvent('mesta:select-messages'))}
+            >
+              <CheckSquare className="mr-2 h-4 w-4" />
+              Select messages
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setMembersOpen(true)}>
               <Users className="mr-2 h-4 w-4" />
