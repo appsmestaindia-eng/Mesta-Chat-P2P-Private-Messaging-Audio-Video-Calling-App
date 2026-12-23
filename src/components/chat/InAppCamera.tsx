@@ -108,7 +108,10 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
   }, [recording]);
 
   const reset = () => {
-    setPreview(null);
+    setPreview((current) => {
+      if (current) URL.revokeObjectURL(current.url);
+      return null;
+    });
     setSeconds(0);
     setRecording(false);
   };
@@ -143,17 +146,30 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
     const stream = streamRef.current;
     if (!stream) return;
     chunksRef.current = [];
-    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-      ? 'video/webm;codecs=vp9'
-      : MediaRecorder.isTypeSupported('video/webm')
-        ? 'video/webm'
-        : 'video/mp4';
-    const recorder = new MediaRecorder(stream, { mimeType: mime });
+    // Pick a container the platform actually supports. Assuming mp4 when WebM
+    // is unavailable throws on construction, and a blob whose declared type
+    // does not match its bytes is what renders as a black preview.
+    const candidates = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+      'video/mp4',
+    ];
+    const supported = candidates.find((type) => MediaRecorder.isTypeSupported(type));
+    const recorder = supported
+      ? new MediaRecorder(stream, { mimeType: supported })
+      : new MediaRecorder(stream);
     recorder.ondataavailable = (e) => {
       if (e.data.size > 0) chunksRef.current.push(e.data);
     };
     recorder.onstop = () => {
+      // Trust the recorder's own type over the requested one.
+      const mime = recorder.mimeType || supported || 'video/webm';
       const blob = new Blob(chunksRef.current, { type: mime });
+      if (blob.size === 0) {
+        toast.error('The recording was empty. Please try again.');
+        return;
+      }
       const ext = mime.includes('mp4') ? 'mp4' : 'webm';
       const file = new File([blob], `video-${Date.now()}.${ext}`, { type: mime });
       setPreview({ url: URL.createObjectURL(blob), file });
@@ -244,7 +260,14 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
       <div className="relative flex-1 overflow-hidden">
         {preview ? (
           preview.file.type.startsWith('video/') ? (
-            <video src={preview.url} controls className="h-full w-full object-contain" />
+            <video
+              key={preview.url}
+              src={preview.url}
+              controls
+              playsInline
+              preload="auto"
+              className="h-full w-full object-contain"
+            />
           ) : (
             <img src={preview.url} alt="Captured" className="h-full w-full object-contain" />
           )

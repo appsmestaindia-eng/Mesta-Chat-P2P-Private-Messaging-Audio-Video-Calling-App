@@ -878,7 +878,7 @@ export function MessageComposer({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-11 w-11 shrink-0"
+            className="h-12 w-12 shrink-0 rounded-full"
             onClick={() => setCameraOpen(true)}
             disabled={!keyAvailable || busy}
             aria-label="Open camera"
