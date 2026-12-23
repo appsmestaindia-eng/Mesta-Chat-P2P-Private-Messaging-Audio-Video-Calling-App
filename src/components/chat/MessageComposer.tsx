@@ -544,7 +544,7 @@ export function MessageComposer({
    * only the word "Location" so no coordinate reaches a plaintext column or a
    * lock-screen preview.
    */
-  const handleShareLocation = async (payload: LocationPayload) => {
+  const handleShareLocation = async (payload: LocationPayload): Promise<string | null> => {
     const messageId = crypto.randomUUID();
     const tempId = `temp-${messageId}`;
     const replyId = replyTo?.id ?? null;
@@ -577,6 +577,7 @@ export function MessageComposer({
         preview_text: 'Location',
       });
       onSent(row, tempId);
+      return row.id;
     } catch (err) {
       onSendFailed(tempId);
       throw err;

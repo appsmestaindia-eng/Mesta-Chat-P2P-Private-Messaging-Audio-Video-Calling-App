@@ -425,6 +425,7 @@ export function MessageBubble({
           {isLocation && !message.deleted_for_everyone && (
             <div className="mb-1.5">
               <LocationMessageBubble
+                messageId={message.id}
                 conversationId={message.conversation_id}
                 ciphertext={message.ciphertext}
                 iv={message.iv}

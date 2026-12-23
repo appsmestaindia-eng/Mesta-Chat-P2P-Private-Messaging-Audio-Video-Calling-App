@@ -105,6 +105,12 @@ export interface LiveSession {
   liveId: string;
   liveUntil: string;
   name?: string;
+  /**
+   * The single chat message this session owns. Every later fix rewrites this
+   * row instead of inserting a new one, which is what keeps a live share to one
+   * bubble for its whole lifetime.
+   */
+  messageId: string;
 }
 
 const sessionKey = (conversationId: string) => `mesta:live:${conversationId}`;
@@ -114,7 +120,7 @@ export function readLiveSession(conversationId: string): LiveSession | null {
     const raw = localStorage.getItem(sessionKey(conversationId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as LiveSession;
-    if (!parsed?.liveId || !parsed?.liveUntil) return null;
+    if (!parsed?.liveId || !parsed?.liveUntil || !parsed?.messageId) return null;
     if (new Date(parsed.liveUntil).getTime() <= Date.now()) {
       localStorage.removeItem(sessionKey(conversationId));
       return null;

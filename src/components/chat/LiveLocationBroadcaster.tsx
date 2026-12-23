@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { sendMessage } from '@/services/api';
+import { updateLocationMessage } from '@/services/api';
 import {
   clearLiveSession,
   encryptLocation,
@@ -58,13 +58,9 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
           liveId: session.liveId,
           liveUntil: session.liveUntil,
         });
-        await sendMessage({
-          conversation_id: conversationId,
-          ciphertext,
-          iv,
-          msg_type: 'location',
-          preview_text: 'Location',
-        });
+        // Rewrite the one message this session owns. Inserting here is what
+        // used to produce a new bubble every tick.
+        await updateLocationMessage(session.messageId, ciphertext, iv);
       } catch {
         // A denied permission or a lost fix skips this tick. The session stays
         // alive until its deadline so a transient failure does not end sharing.

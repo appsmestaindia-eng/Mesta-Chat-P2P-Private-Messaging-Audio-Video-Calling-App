@@ -27,7 +27,8 @@ interface LocationShareDialogProps {
   conversationId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onShare: (payload: LocationPayload) => Promise<void>;
+  /** Resolves with the id of the message that was created. */
+  onShare: (payload: LocationPayload) => Promise<string | null>;
 }
 
 type Tab = 'current' | 'manual' | 'live';
@@ -333,7 +334,7 @@ export function LocationShareDialog({
           ? crypto.randomUUID()
           : `live-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
         const liveUntil = new Date(Date.now() + liveMinutes * 60_000).toISOString();
-        await onShare({
+        const messageId = await onShare({
           lat: pt.lat,
           lng: pt.lng,
           accuracy: pt.accuracy,
@@ -341,13 +342,16 @@ export function LocationShareDialog({
           liveId,
           liveUntil,
         });
-        // Register the session so the broadcaster keeps pushing fixes until the
-        // deadline, and so a reload can resume it.
-        writeLiveSession(conversationId, {
-          liveId,
-          liveUntil,
-          name: placeName.trim() || undefined,
-        });
+        // Register the session so the broadcaster keeps rewriting this one
+        // message until the deadline, and so a reload can resume it.
+        if (messageId) {
+          writeLiveSession(conversationId, {
+            liveId,
+            liveUntil,
+            name: placeName.trim() || undefined,
+            messageId,
+          });
+        }
       }
       onOpenChange(false);
     } catch (err) {

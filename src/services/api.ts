@@ -492,6 +492,25 @@ export async function sendMessage(input: SendMessageInput): Promise<Message> {
   return data;
 }
 
+/**
+ * Rewrites the ciphertext of an existing live-location message.
+ *
+ * Deliberately does not touch `edited_at`: a live share refreshes every 30
+ * seconds, and stamping each fix would label the bubble "edited" forever. The
+ * `messages_update_sender` policy already restricts this to the sender.
+ */
+export async function updateLocationMessage(
+  messageId: string,
+  ciphertext: string,
+  iv: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from('messages')
+    .update({ ciphertext, iv })
+    .eq('id', messageId);
+  if (error) throw new Error(error.message);
+}
+
 /** How long a sender may rewrite a message. Mirrored by the `edit_message` RPC. */
 export const EDIT_WINDOW_MS = 60_000;
 
