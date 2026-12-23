@@ -4,16 +4,22 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import {
+  LIVE_DURATIONS,
   MAP_STYLE_URL,
   decryptLocation,
+  describeGeolocationError,
   formatRemaining,
+  getCurrentPosition,
   isLive,
   liveRemainingMs,
+  readLiveSession,
+  writeLiveSession,
   type LocationPayload,
 } from '@/lib/location';
-import { Loader2, MapPin, Radio, Square } from 'lucide-react';
-import { updateLocationMessage } from '@/services/api';
+import { Loader2, MapPin, Radio, Share2, Square } from 'lucide-react';
+import { sendMessage, updateLocationMessage } from '@/services/api';
 import { clearLiveSession, encryptLocation } from '@/lib/location';
+import { LiveLocationMapDialog } from './LiveLocationMapDialog';
 import { supabase } from '@/db/supabase';
 import { toast } from 'sonner';
 
@@ -84,6 +90,10 @@ export function LocationMessageBubble({
   const [expanded, setExpanded] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [body, setBody] = useState({ ciphertext, iv });
+  const [mapOpen, setMapOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [sharing, setSharing] = useState(() => Boolean(readLiveSession(conversationId)));
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -268,6 +278,45 @@ export function LocationMessageBubble({
     }
   }, [payload, conversationId, messageId]);
 
+  /**
+   * The recipient's own share. Each participant owns their own message row, so
+   * a two-way share is two messages that this map view merges.
+   */
+  const startSharing = useCallback(
+    async (minutes: number) => {
+      setStarting(true);
+      try {
+        const pos = await getCurrentPosition(12_000);
+        const liveId = crypto.randomUUID();
+        const liveUntil = new Date(Date.now() + minutes * 60_000).toISOString();
+        const next: LocationPayload = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          liveId,
+          liveUntil,
+        };
+        const { ciphertext: nextCipher, iv: nextIv } = await encryptLocation(conversationId, next);
+        const row = await sendMessage({
+          conversation_id: conversationId,
+          ciphertext: nextCipher,
+          iv: nextIv,
+          msg_type: 'location',
+          preview_text: 'Location',
+        });
+        writeLiveSession(conversationId, { liveId, liveUntil, messageId: row.id });
+        setSharing(true);
+        setShareOpen(false);
+        toast.success('You are sharing your live location.');
+      } catch (err) {
+        toast.error(describeGeolocationError(err));
+      } finally {
+        setStarting(false);
+      }
+    },
+    [conversationId],
+  );
+
   if (failed) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
@@ -341,7 +390,64 @@ export function LocationMessageBubble({
             Stop sharing
           </Button>
         )}
+
+        {live && !ended && !isOwn && !sharing && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="mt-1 h-7 w-full gap-1 text-[11px] font-semibold"
+            onClick={() => setShareOpen(true)}
+          >
+            <Share2 className="h-3 w-3" />
+            Share your location
+          </Button>
+        )}
+
+        {live && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 w-full gap-1 text-[11px]"
+            onClick={() => setMapOpen(true)}
+          >
+            <MapPin className="h-3 w-3" />
+            View everyone on the map
+          </Button>
+        )}
       </div>
+
+      <LiveLocationMapDialog
+        open={mapOpen}
+        onOpenChange={setMapOpen}
+        conversationId={conversationId}
+        refreshKey={body.ciphertext}
+      />
+
+      <Dialog open={shareOpen} onOpenChange={setShareOpen}>
+        <DialogContent className="max-w-[calc(100%-2rem)] md:max-w-sm">
+          <DialogTitle className="text-sm font-semibold">Share your live location</DialogTitle>
+          <p className="text-pretty text-xs text-muted-foreground">
+            They will see your position update until you stop or the time runs out.
+          </p>
+          <div className="space-y-2">
+            {LIVE_DURATIONS.map((option) => (
+              <Button
+                key={option.minutes}
+                type="button"
+                variant="outline"
+                className="w-full justify-start"
+                disabled={starting}
+                onClick={() => void startSharing(option.minutes)}
+              >
+                {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {option.label}
+              </Button>
+            ))}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={expanded} onOpenChange={setExpanded}>
         <DialogContent className="max-w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 md:max-w-lg">

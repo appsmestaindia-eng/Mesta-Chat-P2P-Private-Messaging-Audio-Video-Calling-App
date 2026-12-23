@@ -68,7 +68,6 @@ export default function SecretChatsPage() {
   const [lockedUntil, setLockedUntil] = useState<string | null>(null);
   const [lockLeft, setLockLeft] = useState(0);
   const [idleLeft, setIdleLeft] = useState(120);
-  const [authStep, setAuthStep] = useState(1);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -95,7 +94,6 @@ export default function SecretChatsPage() {
       setStage('unlock');
       setSecretIds([]);
       setAll([]);
-      setAuthStep(1);
       navigate('/app', { replace: true });
     };
     const tick = () => {
@@ -149,20 +147,14 @@ export default function SecretChatsPage() {
       setError(`Incorrect PIN. ${status.failed_attempts} of 3 attempts used.`);
       return;
     }
-    // Second verification: the vault requires the PIN twice.
-    if (authStep === 1) {
-      setBusy(false);
-      setAuthStep(2);
-      setPin('');
-      setError(null);
-      return;
-    }
+    // One successful verification is the whole gate. Asking again in the same
+    // unlock session added no security — the PIN was already proven — and it is
+    // what made the vault feel like it was rejecting a correct PIN.
     await clearAuthFailures();
     clearFailures(user.id);
     setBusy(false);
     setPin('');
     setError(null);
-    setAuthStep(1);
     await openVault();
   };
 
@@ -220,16 +212,11 @@ export default function SecretChatsPage() {
       setError('Device authentication failed. Use your PIN.');
       return;
     }
-    if (authStep === 1) {
-      setBusy(false);
-      setAuthStep(2);
-      setError(null);
-      return;
-    }
+    // A successful biometric check is a complete authentication. It must not be
+    // followed by a PIN prompt in the same session.
     await clearAuthFailures();
     setBusy(false);
     setError(null);
-    setAuthStep(1);
     await openVault();
   };
 
@@ -272,18 +259,12 @@ export default function SecretChatsPage() {
             <Lock className="h-6 w-6" />
           </span>
           <h1 className="text-balance font-serif text-xl font-bold">
-            {stage === 'setup'
-              ? 'Set up Secret Chats'
-              : authStep === 2
-                ? 'Verify again'
-                : 'Secret Chats'}
+            {stage === 'setup' ? 'Set up Secret Chats' : 'Secret Chats'}
           </h1>
           <p className="text-pretty text-sm text-muted-foreground">
             {stage === 'setup'
               ? 'Choose how to unlock your vault. This is separate from your account password.'
-              : authStep === 2
-                ? 'Enter your PIN a second time to confirm.'
-                : 'Authenticate to open your vault.'}
+              : 'Authenticate once to open your vault.'}
           </p>
         </div>
 
