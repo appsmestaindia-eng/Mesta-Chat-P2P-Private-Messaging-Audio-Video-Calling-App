@@ -1472,4 +1472,5 @@ Deno.serve(async (req) => {
 
   await clearPreview();
   return json(summary);
-});
+    }
+  });
