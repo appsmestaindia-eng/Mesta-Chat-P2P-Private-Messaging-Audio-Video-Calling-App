@@ -6,7 +6,7 @@ import { supabase } from '@/db/supabase';
 import { onNativeAction, reportActionDone } from '@/lib/androidApp';
 
 /**
- * Handles Accept / Dismiss tapped on a call notification.
+ * Handles Accept / Reject tapped on a call notification.
  *
  * The service worker cannot start a WebRTC session — media capture, the peer
  * connection and the signalling channel all live in the page. So the worker

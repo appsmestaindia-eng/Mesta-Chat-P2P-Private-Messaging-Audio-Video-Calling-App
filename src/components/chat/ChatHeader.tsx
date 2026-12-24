@@ -14,6 +14,7 @@ import {
   Settings,
   Loader2,
   LogOut,
+  CheckSquare,
   MoreVertical,
   Phone,
   Search,
@@ -98,7 +99,7 @@ interface ChatHeaderProps {
   conversation: Conversation;
   members: MemberRow[];
   currentUserId: string;
-  onMembersChanged: () => void;
+  onMembersChanged: (addedIds?: string[]) => void;
   onKeyRotated: () => void;
   onDisappearingChanged: (seconds: number) => void;
   mutedUntil: string | null;
@@ -300,19 +301,29 @@ export function ChatHeader({
     if (!selected.length) return;
     setAdding(true);
     try {
-      await addGroupMembers(conversation.id, selected);
+      const requested = selected;
+      const added = await addGroupMembers(conversation.id, requested);
+      // Nothing was inserted (everyone selected was already a member). Say so
+      // instead of claiming a success that did not happen.
+      if (added === 0) {
+        toast.info('Those people are already in this group.');
+        onMembersChanged();
+        return;
+      }
       try {
         const key = await getConversationKey(conversation.id);
         if (key) await distributeConversationKey(conversation.id, key);
       } catch {
         /* the key is wrapped for new devices the next time a member opens the chat */
       }
-      toast.success(`${selected.length} ${selected.length === 1 ? 'member' : 'members'} added.`);
+      toast.success(`${added} ${added === 1 ? 'member' : 'members'} added.`);
       setSelected([]);
       setSearch('');
       setResults([]);
       setAddOpen(false);
-      onMembersChanged();
+      // The ids go up first so the header count moves now; the full list
+      // reloads behind it.
+      onMembersChanged(requested);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Members could not be added.');
     } finally {
@@ -598,6 +609,12 @@ export function ChatHeader({
               <CalendarClock className="mr-2 h-4 w-4" />
               Scheduled messages
             </DropdownMenuItem>
+            <DropdownMenuItem
+              onSelect={() => window.dispatchEvent(new CustomEvent('mesta:select-messages'))}
+            >
+              <CheckSquare className="mr-2 h-4 w-4" />
+              Select messages
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setMembersOpen(true)}>
               <Users className="mr-2 h-4 w-4" />
               View members
@@ -712,16 +729,29 @@ export function ChatHeader({
       </div>
 
       {/* Members */}
-      <Dialog open={membersOpen} onOpenChange={setMembersOpen}>
-        <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="font-serif">Members</DialogTitle>
+      <Dialog
+        open={membersOpen}
+        onOpenChange={(open) => {
+          setMembersOpen(open);
+          // Re-read on open so the count is what the database holds now, not
+          // what it held when the chat was first opened.
+          if (open) onMembersChanged();
+        }}
+      >
+        <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md">
+          <DialogHeader className="shrink-0">
+            <DialogTitle className="flex items-center gap-2 font-serif">
+              Members
+              <Badge variant="secondary" className="text-[11px] font-medium">
+                {members.length}
+              </Badge>
+            </DialogTitle>
             <DialogDescription>
               {members.length} {members.length === 1 ? 'person has' : 'people have'} access to this
               conversation.
             </DialogDescription>
           </DialogHeader>
-          <ul className="divide-y divide-border">
+          <ul className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
             {members.map((member) => {
               const profile = member.profile as ChatProfile | null;
               const name = profile?.display_name || profile?.username || 'Member';
@@ -768,7 +798,7 @@ export function ChatHeader({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="font-serif">Add members</DialogTitle>
             <DialogDescription>

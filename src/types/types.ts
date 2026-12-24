@@ -112,8 +112,15 @@ export interface MediaMeta {
   p2p?: boolean;
   /** The file_transfers row this message represents. */
   transferId?: string;
+  /** View Once: the deadline after which an unread message self-destructs. */
+  peekExpiresAt?: string;
   /** SHA-256 of the received bytes, verified before the transfer is reported done. */
   sha256?: string;
+  /**
+   * View Once marker. The message row carries only a decoy label and this flag;
+   * the real ciphertext lives in peek_payloads and is released once, server-side.
+   */
+  peek?: boolean;
 }
 
 export interface DecryptedMessage {

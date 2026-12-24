@@ -51,6 +51,7 @@
     "input-otp": "^1.4.2",
     "ky": "^1.13.0",
     "lucide-react": "^0.576.0",
+    "maplibre-gl": "^6.23.1",
     "miaoda-react-devkit": "0.1.1-beta.22",
     "miaoda-sc-plugin": "1.0.74",
     "motion": "^12.23.25",

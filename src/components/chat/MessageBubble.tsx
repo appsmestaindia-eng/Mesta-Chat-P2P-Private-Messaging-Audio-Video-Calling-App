@@ -1,4 +1,4 @@
-import { Ban, Check, CheckCheck, CircleDot, Copy, CornerUpLeft, MoreHorizontal, Pencil, Pin, PinOff, Reply, Share2, Timer, Trash2 } from 'lucide-react';
+import { Ban, Check, CheckCheck, CircleDot, Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, Reply, Share2, Timer, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmojiMessage } from '@/components/chat/EmojiMessage';
 import DisappearingBadge from '@/components/chat/DisappearingBadge';
@@ -15,10 +15,13 @@ import {
 import { emojiOnly, shouldAnimate } from '@/lib/emoji';
 import { ANIMATION_CLASS, animationForEmoji } from '@/lib/emojiAnimation';
 import { detectLinks } from '@/lib/linkify';
+import { LIVE_LOCATION_DIALOG_EVENT } from '@/lib/location';
 import { cn } from '@/lib/utils';
 import { EDIT_WINDOW_MS } from '@/services/api';
 import type { MediaMeta, Message, MessageReaction, MessageType } from '@/types/types';
+import { LocationMessageBubble } from './LocationMessageBubble';
 import { EncryptedMedia } from './EncryptedMedia';
+import { ViewOnceCard } from './ViewOnceCard';
 import { LocalFileMessage } from './LocalFileMessage';
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
@@ -74,6 +77,7 @@ const TYPE_LABEL: Record<MessageType, string> = {
   voice: 'Voice message',
   gif: 'GIF',
   system: 'System message',
+  location: 'Location',
 };
 
 function clockTime(iso: string): string {
@@ -153,6 +157,7 @@ export function MessageBubble({
   onJumpToReply,
 }: MessageBubbleProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [interactionsDisabled, setInteractionsDisabled] = useState(false);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [armed, setArmed] = useState(false);
@@ -167,6 +172,26 @@ export function MessageBubble({
   const pressTimer = useRef<number | null>(null);
   const meta = (message.media_meta ?? null) as MediaMeta | null;
 
+  // Coordinate with live location dialog: dismiss open context menus and disable long press
+  useEffect(() => {
+    const onLocationDialog = (e: Event) => {
+      const customEvent = e as CustomEvent<{ open?: boolean }>;
+      const isOpen = Boolean(customEvent.detail?.open);
+      setInteractionsDisabled(isOpen);
+      if (isOpen) {
+        setMenuOpen(false);
+        if (pressTimer.current) {
+          window.clearTimeout(pressTimer.current);
+          pressTimer.current = null;
+        }
+      }
+    };
+    window.addEventListener(LIVE_LOCATION_DIALOG_EVENT, onLocationDialog);
+    return () => {
+      window.removeEventListener(LIVE_LOCATION_DIALOG_EVENT, onLocationDialog);
+    };
+  }, []);
+
   useEffect(
     () => () => {
       if (pressTimer.current) window.clearTimeout(pressTimer.current);
@@ -175,12 +200,19 @@ export function MessageBubble({
   );
 
   const body = text ?? '';
-  const showText = body.trim().length > 0;
+  // A location message decrypts to a JSON payload, not prose. It is rendered by
+  // its own bubble, so the text path must stay out of the way.
+  const isLocation = message.msg_type === 'location';
+  // A Peek decrypts to a decoy label, never to its content, so the text path and
+  // every share path must stay out of the way.
+  const isPeek = meta?.peek === true;
+  const showText = !isLocation && !isPeek && body.trim().length > 0;
   const canShareToMovements =
-    showText ||
-    message.msg_type === 'image' ||
-    message.msg_type === 'video' ||
-    message.msg_type === 'gif';
+    !isPeek &&
+    (showText ||
+      message.msg_type === 'image' ||
+      message.msg_type === 'video' ||
+      message.msg_type === 'gif');
   // A message that is nothing but emoji gets the display treatment. Capped at
   // three so a wall of emoji still renders as ordinary text.
   const emojiMatch = useMemo(() => (showText ? emojiOnly(body) : null), [body, showText]);
@@ -202,6 +234,7 @@ export function MessageBubble({
 
   const hasMedia =
     !message.deleted_for_everyone &&
+    !isPeek &&
     message.msg_type !== 'text' &&
     message.msg_type !== 'system' &&
     Boolean(message.media_path);
@@ -212,6 +245,7 @@ export function MessageBubble({
   // the menu item is worth showing.
   const canEdit =
     isOwn &&
+    !isPeek &&
     message.msg_type === 'text' &&
     !message.deleted_for_everyone &&
     now - new Date(message.created_at).getTime() < EDIT_WINDOW_MS;
@@ -283,6 +317,7 @@ export function MessageBubble({
   };
 
   const startPress = () => {
+    if (interactionsDisabled) return;
     if (pressTimer.current) window.clearTimeout(pressTimer.current);
     pressTimer.current = window.setTimeout(() => setMenuOpen(true), 450);
   };
@@ -330,7 +365,9 @@ export function MessageBubble({
           }}
           onContextMenu={(event) => {
             event.preventDefault();
-            setMenuOpen(true);
+            if (!interactionsDisabled) {
+              setMenuOpen(true);
+            }
           }}
           className={cn(
             'w-full rounded-2xl px-3.5 py-2 text-sm shadow-sm transition-shadow duration-200 hover:shadow-md',
@@ -392,6 +429,20 @@ export function MessageBubble({
             </button>
           )}
 
+          {isPeek && !message.deleted_for_everyone && (
+            <div className="mb-1.5">
+              <ViewOnceCard
+                messageId={message.id}
+                conversationId={message.conversation_id}
+                msgType={message.msg_type}
+                meta={meta}
+                isOwn={isOwn}
+                senderName={senderName}
+                currentUserId={currentUserId}
+              />
+            </div>
+          )}
+
           {meta?.p2p && (
             <div className="mb-1.5">
               <LocalFileMessage
@@ -413,6 +464,18 @@ export function MessageBubble({
                 mime={meta?.mime ?? null}
                 name={meta?.name ?? null}
                 size={meta?.size ?? null}
+              />
+            </div>
+          )}
+
+          {isLocation && !message.deleted_for_everyone && (
+            <div className="mb-1.5">
+              <LocationMessageBubble
+                messageId={message.id}
+                conversationId={message.conversation_id}
+                ciphertext={message.ciphertext}
+                iv={message.iv}
+                isOwn={isOwn}
               />
             </div>
           )}
@@ -515,7 +578,16 @@ export function MessageBubble({
         )}
       </div>
 
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenu
+        open={menuOpen && !interactionsDisabled}
+        onOpenChange={(open) => {
+          if (!interactionsDisabled) {
+            setMenuOpen(open);
+          } else {
+            setMenuOpen(false);
+          }
+        }}
+      >
         <DropdownMenuTrigger asChild>
           <button
             type="button"
@@ -566,11 +638,11 @@ export function MessageBubble({
           )}
           {showText && (
             <DropdownMenuItem onSelect={() => onForward(message, body)}>
-              <Share2 className="mr-2 h-4 w-4" />
+              <Forward className="mr-2 h-4 w-4" />
               Forward
             </DropdownMenuItem>
           )}
-          {onShare && !message.deleted_for_everyone && (
+          {onShare && !message.deleted_for_everyone && !isPeek && (
             <DropdownMenuItem onSelect={() => onShare(message, body)}>
               <Share2 className="mr-2 h-4 w-4" />
               Share

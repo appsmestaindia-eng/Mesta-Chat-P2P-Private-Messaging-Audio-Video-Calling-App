@@ -245,12 +245,20 @@ export async function fetchMembers(conversationId: string): Promise<MemberRow[]>
   }));
 }
 
-export async function addGroupMembers(conversationId: string, userIds: string[]): Promise<void> {
-  const { error } = await supabase.rpc('add_group_members', {
+/**
+ * Returns how many members the database actually inserted.
+ *
+ * `add_group_members` dedupes its input and skips ids that are already members,
+ * then returns the real inserted count. That single response is the only thing
+ * the caller needs — no before/after member reads.
+ */
+export async function addGroupMembers(conversationId: string, userIds: string[]): Promise<number> {
+  const { data, error } = await supabase.rpc('add_group_members', {
     p_conversation_id: conversationId,
     p_user_ids: userIds,
   });
   if (error) throw new Error(error.message);
+  return typeof data === 'number' ? data : 0;
 }
 
 export async function leaveConversation(conversationId: string): Promise<void> {
@@ -491,6 +499,25 @@ export async function sendMessage(input: SendMessageInput): Promise<Message> {
   void notifyNewMessage(data.id);
   playOutgoingMessage();
   return data;
+}
+
+/**
+ * Rewrites the ciphertext of an existing live-location message.
+ *
+ * Deliberately does not touch `edited_at`: a live share refreshes every 30
+ * seconds, and stamping each fix would label the bubble "edited" forever. The
+ * `messages_update_sender` policy already restricts this to the sender.
+ */
+export async function updateLocationMessage(
+  messageId: string,
+  ciphertext: string,
+  iv: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from('messages')
+    .update({ ciphertext, iv })
+    .eq('id', messageId);
+  if (error) throw new Error(error.message);
 }
 
 /** How long a sender may rewrite a message. Mirrored by the `edit_message` RPC. */

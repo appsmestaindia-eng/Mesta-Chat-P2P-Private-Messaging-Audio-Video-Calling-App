@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 import type { ConversationSummary, MessageType } from '@/types/types';
 import { PushStatusBanner } from '@/components/notifications/PushStatusBanner';
 import { CreateGroupDialog } from '@/components/chat/CreateGroupDialog';
+import { readConversationList, writeConversationList } from '@/lib/conversationListCache';
 
 const TYPE_PREVIEW: Record<MessageType, string> = {
   text: '',
@@ -38,6 +39,7 @@ const TYPE_PREVIEW: Record<MessageType, string> = {
   voice: 'Voice message',
   gif: 'GIF',
   system: 'System message',
+  location: 'Location',
 };
 
 function initials(name: string): string {
@@ -130,6 +132,7 @@ export default function ChatsPage() {
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [fromCache, setFromCache] = useState(false);
   const [query, setQuery] = useState('');
   const mountedRef = useRef(true);
   const decryptingRef = useRef<Set<string>>(new Set());
@@ -180,13 +183,27 @@ export default function ChatsPage() {
         if (!mountedRef.current) return;
         setSummaries(rows);
         setError(null);
+        setFromCache(false);
         void decryptPreviews(rows);
         // Warm the top conversations once the list is on screen, so the first
         // few taps open from cache instead of waiting on the network.
         if (user?.id) prefetchRecent(user.id, rows.map((r) => r.id), 3);
+        // Keep a copy so the list can render with no network at all.
+        if (user?.id) void writeConversationList(user.id, rows);
       } catch (err) {
         if (!mountedRef.current) return;
-        setError(err instanceof Error ? err.message : 'Conversations could not be loaded.');
+        // No network: fall back to the last list we saw instead of an error
+        // screen. The rows are ciphertext, so nothing readable is exposed.
+        const cached = user?.id ? await readConversationList(user.id) : null;
+        if (!mountedRef.current) return;
+        if (cached) {
+          setSummaries(cached);
+          setError(null);
+          setFromCache(true);
+          void decryptPreviews(cached);
+        } else {
+          setError(err instanceof Error ? err.message : 'Conversations could not be loaded.');
+        }
       } finally {
         if (mountedRef.current) setLoading(false);
       }
@@ -196,6 +213,14 @@ export default function ChatsPage() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Coming back online must refresh on its own — the user should never have to
+  // press anything for the list to catch up.
+  useEffect(() => {
+    const onOnline = () => void load(true);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
   }, [load]);
 
   useEffect(() => {
@@ -387,6 +412,12 @@ export default function ChatsPage() {
             </li>
           ))}
         </ul>
+      )}
+
+      {!loading && fromCache && (
+        <div className="mx-4 mb-2 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground md:mx-6">
+          Offline — showing your saved chats. They refresh on their own when the connection returns.
+        </div>
       )}
 
       {!loading && error && (

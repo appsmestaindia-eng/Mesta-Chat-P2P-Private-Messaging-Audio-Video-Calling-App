@@ -88,6 +88,31 @@ export function ImageViewer({ open, images, initialIndex = 0, onClose }: Props) 
     setError(null);
   }, [index, reset]);
 
+  // Screenshot and screen-recording protection for this viewer only.
+  //
+  // The Android shell exposes `setProfilePictureOpen`, which toggles
+  // FLAG_SECURE on the window. It is switched on while the full-screen photo
+  // viewer is open and off again on close, so the rest of the app keeps
+  // behaving normally — a global FLAG_SECURE would black out every screen.
+  useEffect(() => {
+    if (!open) return;
+    const bridge = (window as unknown as {
+      AndroidApp?: { setProfilePictureOpen?: (open: boolean) => void };
+    }).AndroidApp;
+    try {
+      bridge?.setProfilePictureOpen?.(true);
+    } catch (err) {
+      console.warn('[viewer] could not enable screenshot protection', err);
+    }
+    return () => {
+      try {
+        bridge?.setProfilePictureOpen?.(false);
+      } catch (err) {
+        console.warn('[viewer] could not disable screenshot protection', err);
+      }
+    };
+  }, [open]);
+
   const go = useCallback(
     (delta: number) => {
       if (!multiple) return;

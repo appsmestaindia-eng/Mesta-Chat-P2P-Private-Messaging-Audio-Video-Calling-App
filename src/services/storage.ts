@@ -1,4 +1,4 @@
-import { AVATAR_BUCKET, MEDIA_BUCKET, supabase } from '@/db/supabase';
+import { AVATAR_BUCKET, MEDIA_BUCKET, PEEK_BUCKET, supabase } from '@/db/supabase';
 import { clearAvatarCache, getAvatarUrl } from '@/lib/avatarCache';
 import { decryptFile, encryptFile } from '@/lib/e2ee';
 import type { MediaMeta } from '@/types/types';
@@ -61,6 +61,7 @@ export interface UploadedMedia {
  * percentage driven by it could only ever be a guess.
  */
 async function uploadCiphertext(
+  bucket: string,
   path: string,
   body: Blob,
   onProgress?: (fraction: number) => void,
@@ -69,7 +70,7 @@ async function uploadCiphertext(
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (!token) throw new Error('You are not signed in.');
-  const url = `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/${MEDIA_BUCKET}/${path}`;
+  const url = `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/${bucket}/${path}`;
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', url, true);
@@ -114,6 +115,7 @@ export async function uploadEncryptedMedia(
   const path = `${userId}/${conversationId}/${crypto.randomUUID()}-${safeName(file.name)}`;
 
   await uploadCiphertext(
+    MEDIA_BUCKET,
     path,
     new Blob([data], { type: 'application/octet-stream' }),
     (fraction) => onProgress?.(0.3 + fraction * 0.7),
@@ -131,6 +133,66 @@ export async function uploadEncryptedMedia(
       ...extra,
     },
   };
+}
+
+/**
+ * View Once media goes to its own private bucket. The `media` bucket is public,
+ * so an object URL there would hand the ciphertext to anyone holding the link —
+ * which would make the one-time rule meaningless.
+ */
+export async function uploadPeekMedia(
+  conversationId: string,
+  userId: string,
+  file: File,
+  extra: MediaMeta = {},
+  onProgress?: (fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<UploadedMedia> {
+  if (file.size > 25 * 1024 * 1024) throw new Error('Files must be smaller than 25 MB.');
+  onProgress?.(0.02);
+  const bytes = await file.arrayBuffer();
+  onProgress?.(0.12);
+  const { data, iv } = await encryptFile(conversationId, bytes);
+  onProgress?.(0.3);
+  const path = `${userId}/${conversationId}/${crypto.randomUUID()}-${safeName(file.name)}`;
+
+  await uploadCiphertext(
+    PEEK_BUCKET,
+    path,
+    new Blob([data], { type: 'application/octet-stream' }),
+    (fraction) => onProgress?.(0.3 + fraction * 0.7),
+    signal,
+  );
+  onProgress?.(1);
+
+  return {
+    path,
+    meta: {
+      name: file.name,
+      size: file.size,
+      mime: file.type || 'application/octet-stream',
+      iv,
+      ...extra,
+    },
+  };
+}
+
+/**
+ * Peek media is fetched from the short-lived signed URL the peek-open function
+ * mints after the claim, never through the storage client — the bucket has no
+ * read policy at all.
+ */
+export async function fetchPeekMedia(
+  conversationId: string,
+  url: string,
+  iv: string,
+  mimeType?: string,
+): Promise<Blob> {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('The one-time file could not be downloaded.');
+  const bytes = await response.arrayBuffer();
+  const plain = await decryptFile(conversationId, bytes, iv);
+  return new Blob([plain], mimeType ? { type: mimeType } : undefined);
 }
 
 export async function downloadEncryptedMedia(

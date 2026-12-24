@@ -3,6 +3,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from '@/db/supabase';
 import { ensureRealtimeAuth } from '@/lib/realtimeAuth';
 import { db } from '@/services/db';
+import { SCREEN_SHARE_CONSTRAINTS } from '@/lib/screenShare';
 
 export type GroupCallType = 'audio' | 'video';
 export type ParticipantStatus = 'joining' | 'connected' | 'reconnecting' | 'left';
@@ -688,9 +689,10 @@ export class GroupCallEngine {
     }
     if (typeof navigator.mediaDevices?.getDisplayMedia !== 'function') return false;
 
+
     let display: MediaStream;
     try {
-      display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      display = await navigator.mediaDevices.getDisplayMedia(SCREEN_SHARE_CONSTRAINTS);
     } catch {
       return false;
     }

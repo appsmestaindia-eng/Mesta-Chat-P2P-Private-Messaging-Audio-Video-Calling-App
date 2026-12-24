@@ -1,5 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
+import { loadOneSignalConfig, sendOneSignal } from '../_shared/onesignal.ts';
 import {
   buildFcmMessage,
   channelForCategory,
@@ -79,6 +80,8 @@ interface MediaMeta {
   name?: string;
   mime?: string;
   kind?: string;
+  /** View Once: the body is a decoy label, so the copy must never describe it. */
+  peek?: boolean;
 }
 
 interface Copy {
@@ -102,6 +105,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * message and must not try to.
  */
 function describeMessage(msgType: string, meta: MediaMeta | null): { pref: PrefCategory; phrase: string } {
+  if (meta?.peek === true) return { pref: 'messages', phrase: 'sent you a View Once message' };
   if (msgType === 'image') return { pref: 'media', phrase: 'sent you a photo' };
   if (msgType === 'video') return { pref: 'media', phrase: 'sent you a video' };
   if (msgType === 'voice') return { pref: 'voice', phrase: 'sent you a voice message' };
@@ -110,135 +114,48 @@ function describeMessage(msgType: string, meta: MediaMeta | null): { pref: PrefC
     if (mime.startsWith('audio/')) return { pref: 'messages', phrase: 'sent you an audio file' };
     return { pref: 'messages', phrase: 'sent you a document' };
   }
-  if (meta?.kind === 'location') return { pref: 'messages', phrase: 'sent you a location' };
+  if (msgType === 'location' || meta?.kind === 'location')
+    return { pref: 'messages', phrase: 'shared their live location' };
   return { pref: 'messages', phrase: 'sent you a message' };
 }
 
+// The exact strings the app renders for a non-text message. Kept separate from
+// describeMessage because that one is a sentence ("sent you a photo") while
+// this one is a standalone label.
+function mediaPreviewPhrase(msgType: string, meta: MediaMeta | null): string {
+  if (meta?.peek === true) return '🔒 View Once';
+  if (msgType === 'image') return '📷 Photo';
+  if (msgType === 'video') return '🎥 Video';
+  if (msgType === 'voice') return '🎤 Voice message';
+  if (msgType === 'document') {
+    const mime = String(meta?.mime ?? '');
+    if (mime.startsWith('audio/')) return '🎤 Audio';
+    return '📎 File';
+  }
+  if (msgType === 'location' || meta?.kind === 'location') return '📍 Live location';
+  return 'New message';
+}
+
+function mediaTypeOf(msgType: string, meta: MediaMeta | null): string {
+  if (msgType === 'image') return 'photo';
+  if (msgType === 'video') return 'video';
+  if (msgType === 'voice') return 'voice';
+  if (msgType === 'document') {
+    const mime = String(meta?.mime ?? '');
+    return mime.startsWith('audio/') ? 'audio' : 'file';
+  }
+  if (msgType === 'location' || meta?.kind === 'location') return 'location';
+  return 'text';
+}
+
 // ------------------------------------------------------------ FCM (HTTP v1)
+// Web Push and OneSignal are separate transports. A phone running the APK has
+// no service-worker subscription, so without the OneSignal branch it would be
+// unreachable while the browser on the same account kept working.
 //
-// Web Push and FCM are separate transports. A phone running the APK has no
-// service-worker subscription, so without this branch it would be unreachable
-// while the browser on the same account kept working.
-
-interface FcmConfig {
-  projectId: string;
-  clientEmail: string;
-  privateKey: string;
-}
-
-let cachedFcmToken: { token: string; expiresAt: number } | null = null;
-
-function base64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function pemToDer(pem: string): Uint8Array {
-  const body = pem
-    .replace(/-----BEGIN PRIVATE KEY-----/, '')
-    .replace(/-----END PRIVATE KEY-----/, '')
-    .replace(/\s+/g, '');
-  const binary = atob(body);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-async function fcmAccessToken(config: FcmConfig): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  if (cachedFcmToken && cachedFcmToken.expiresAt > now + 60) return cachedFcmToken.token;
-
-  const header = base64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
-  const claim = base64url(
-    new TextEncoder().encode(
-      JSON.stringify({
-        iss: config.clientEmail,
-        scope: 'https://www.googleapis.com/auth/firebase.messaging',
-        aud: 'https://oauth2.googleapis.com/token',
-        iat: now,
-        exp: now + 3600,
-      }),
-    ),
-  );
-  const unsigned = `${header}.${claim}`;
-  const key = await crypto.subtle.importKey(
-    'pkcs8',
-    pemToDer(config.privateKey),
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const signature = await crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    key,
-    new TextEncoder().encode(unsigned),
-  );
-  const assertion = `${unsigned}.${base64url(new Uint8Array(signature))}`;
-
-  const response = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion,
-    }),
-  });
-  const payload = (await response.json()) as { access_token?: string; error_description?: string };
-  if (!response.ok || !payload.access_token) {
-    throw new Error(payload.error_description ?? `FCM token exchange failed (${response.status})`);
-  }
-  cachedFcmToken = { token: payload.access_token, expiresAt: now + 3300 };
-  return payload.access_token;
-}
-
-async function loadFcmConfig(admin: {
-  from: (table: string) => {
-    select: (columns: string) => {
-      eq: (column: string, value: unknown) => {
-        maybeSingle: () => Promise<{ data: Record<string, unknown> | null }>;
-      };
-    };
-  };
-}): Promise<FcmConfig | null> {
-  const { data } = await admin
-    .from('fcm_credentials')
-    .select('enabled, project_id, client_email, private_key')
-    .eq('id', true)
-    .maybeSingle();
-  if (!data || data.enabled !== true) return null;
-  return parseServiceAccount(
-    JSON.stringify({
-      project_id: data.project_id,
-      client_email: data.client_email,
-      private_key: data.private_key,
-    }),
-  );
-}
-
-async function sendFcm(
-  config: FcmConfig,
-  message: unknown,
-): Promise<{ ok: boolean; status: number; body: string }> {
-  try {
-    const token = await fcmAccessToken(config);
-    const response = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`,
-      {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(message),
-      },
-    );
-    return {
-      ok: response.ok,
-      status: response.status,
-      body: response.ok ? '' : (await response.text()).slice(0, 300),
-    };
-  } catch (err) {
-    return { ok: false, status: 0, body: err instanceof Error ? err.message : String(err) };
-  }
-}
+// The direct-FCM path (service-account JWT, per-token fan-out, dead-token
+// revocation) was removed when the Android band moved to OneSignal. OneSignal
+// targets a user through `external_id`, so there is no token to rotate.
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
@@ -457,6 +374,10 @@ Deno.serve(async (req) => {
   // FCM payload can name the sender separately from the notification title
   // (a group title is not a sender name).
   let pushSenderName = '';
+  // Group identity travels separately from the sender name so the app can build
+  // "Group: Sender: Message" without parsing the title.
+  let pushGroupName = '';
+  let pushMediaType = 'text';
   // The message text on its own (no sender prefix), and the group's name.
   let messagePreview = '';
   let chatTitle = '';
@@ -522,9 +443,13 @@ Deno.serve(async (req) => {
       .eq('conversation_id', msg.conversation_id);
     const vaulted = new Set((vaultRows ?? []).map((r) => r.user_id));
 
-    recipients = (members ?? [])
-      .map((m) => m.user_id)
-      .filter((id) => !vaulted.has(id));
+    // Deduplicated: a duplicated membership row must never produce a second
+    // alert for the same person.
+    recipients = [
+      ...new Set(
+        (members ?? []).map((m) => m.user_id).filter((id) => !vaulted.has(id)),
+      ),
+    ];
 
     previewMessageId = msg.preview_text != null ? msg.id : null;
     if (recipients.length === 0) {
@@ -542,12 +467,17 @@ Deno.serve(async (req) => {
     messageId = msg.id;
     msgType = String(msg.msg_type);
     eventKey = `msg:${msg.id}`;
+    pushGroupName = isGroup ? conv?.title?.trim() || 'Group' : '';
+    pushMediaType = mediaTypeOf(String(msg.msg_type), (msg.media_meta ?? null) as MediaMeta | null);
+    // The body is the content only. The sender name is a separate field, so a
+    // group body must not repeat it — the app composes the full line itself.
+    const contentPreview =
+      plainPreview ||
+      mediaPreviewPhrase(String(msg.msg_type), (msg.media_meta ?? null) as MediaMeta | null);
     copy = {
       pref: isGroup ? 'groups' : described.pref,
-      title: isGroup ? conv?.title || 'Group message' : senderName,
-      body: isGroup
-        ? `${senderName} ${plainPreview || described.phrase}`
-        : plainPreview || described.phrase,
+      title: isGroup ? pushGroupName : senderName,
+      body: contentPreview,
       // One tag per message. A shared conversation tag is what made the
       // operating system replace each alert with the next one.
       tag: `msg:${msg.id}`,
@@ -883,6 +813,10 @@ Deno.serve(async (req) => {
   const now = new Date();
   const actorAvatar = await avatarOf(actorId);
   const summary = { sent: 0, skipped: 0, failed: 0, dismissed: 0 };
+  // A `test` probe has no delivery row to record the provider's answer in, so
+  // the answer is returned to the caller instead. Never populated for real
+  // sends, and it never contains the key.
+  let probeError: string | null = null;
 
   // A dismissal carries no activity of its own — it only clears the tray.
   if (dismissTag) {
@@ -934,9 +868,11 @@ Deno.serve(async (req) => {
     }
 
     // Per-conversation mute. Messages are still stored and delivered normally —
-    // only the notification is suppressed. Calls deliberately ignore this so a
-    // muted chat can still ring.
-    if (conversationId && (copy.pref === 'messages' || copy.pref === 'media' || copy.pref === 'voice' || copy.pref === 'groups')) {
+    // only the notification is suppressed. Calls deliberately ignore the mute so
+    // a muted chat can still ring, but they carry muted:"true" so the app can
+    // show them silently instead of at full volume.
+    let recipientMuted = false;
+    if (conversationId) {
       const { data: membership } = await admin
         .from('conversation_members')
         .select('muted_until')
@@ -944,20 +880,41 @@ Deno.serve(async (req) => {
         .eq('user_id', userId)
         .maybeSingle();
       if (membership?.muted_until && new Date(membership.muted_until) > now) {
-        await skip('conversation_muted');
-        continue;
+        recipientMuted = true;
+        if (MESSAGE_CATEGORIES.has(copy.pref)) {
+          await skip('conversation_muted');
+          continue;
+        }
       }
     }
 
-    const { data: prefs } = await admin
+    const { data: prefsRow } = await admin
       .from('notification_preferences')
       .select('*')
       .eq('user_id', userId)
       .maybeSingle();
-    if (!prefs) {
+    // A `test` send is an explicit, authenticated probe. It must reach the
+    // provider even when the target has no preferences row — otherwise the
+    // probe can never prove the credential works. Every other category keeps
+    // the original gate.
+    if (!prefsRow && category !== 'test') {
       await skip('no_preferences');
       continue;
     }
+    // Neutral defaults so the probe never dereferences a missing row.
+    const prefs = prefsRow ?? {
+      dnd_enabled: false,
+      dnd_start: null,
+      dnd_end: null,
+      quiet_hours_enabled: false,
+      quiet_hours_start: null,
+      quiet_hours_end: null,
+      notification_preview: 'plain',
+      sound_enabled: true,
+      vibration_enabled: true,
+      hide_content_on_lock_screen: false,
+      alert_sound: 'chime',
+    };
 
     const { data: categoryRow } = await admin
       .from('notification_category_settings')
@@ -986,15 +943,21 @@ Deno.serve(async (req) => {
         .eq('contact_id', actorId ?? '')
         .maybeSingle();
       if (contact?.muted && (!contact.mute_until || new Date(contact.mute_until) > now)) {
-        await skip('contact_muted');
-        continue;
+        recipientMuted = true;
+        if (MESSAGE_CATEGORIES.has(copy.pref)) {
+          await skip('contact_muted');
+          continue;
+        }
       }
       const nowMinutes = minutesInZone(now, prefs.timezone);
       if (prefs.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
         await skip('do_not_disturb');
         continue;
       }
-      if (prefs.quiet_hours_enabled && inWindow(nowMinutes, prefs.quiet_hours_start, prefs.quiet_hours_end)) {
+      if (
+        prefs?.quiet_hours_enabled &&
+        inWindow(nowMinutes, prefs.quiet_hours_start, prefs.quiet_hours_end)
+      ) {
         await skip('quiet_hours');
         continue;
       }
@@ -1002,19 +965,26 @@ Deno.serve(async (req) => {
 
     // Claim the event. The unique index on (user_id, dedupe_key) is what stops
     // two devices — or the trigger and the client — from double-notifying.
-    const { data: claim, error: claimError } = await admin
-      .from('notification_deliveries')
-      .insert({
-        user_id: userId,
-        category: copy.pref,
-        dedupe_key: dedupeKey,
-        status: 'queued',
-      })
-      .select('id')
-      .maybeSingle();
-    if (claimError || !claim) {
-      summary.skipped += 1;
-      continue;
+    // The claim row has a foreign key to profiles. A `test` probe may target an
+    // external id that is not an account, so it skips the claim and its
+    // bookkeeping entirely — the response counts carry the outcome instead.
+    let claim: { id: string } | null = null;
+    if (category !== 'test') {
+      const { data: claimRow, error: claimError } = await admin
+        .from('notification_deliveries')
+        .insert({
+          user_id: userId,
+          category: copy.pref,
+          dedupe_key: dedupeKey,
+          status: 'queued',
+        })
+        .select('id')
+        .maybeSingle();
+      if (claimError || !claimRow) {
+        summary.skipped += 1;
+        continue;
+      }
+      claim = claimRow;
     }
 
       // When Plain Text is chosen, message notifications carry content descriptors
@@ -1039,25 +1009,45 @@ Deno.serve(async (req) => {
       const title = redacted ? LOCKED_TITLE : baseTitle;
       const body = redacted ? LOCKED_BODY : baseBody;
 
-    const { data: eventRow } = await admin
+    const eventRowBase = {
+      user_id: userId,
+      category: copy.pref,
+      actor_id: actorId,
+      conversation_id: conversationId,
+      message_id: messageId,
+      story_id: storyId,
+      call_id: callId,
+      msg_type: msgType,
+      title,
+      body,
+      deep_link: copy.url,
+    };
+    const eventMetadata = {
+      senderName: pushSenderName,
+      groupName: pushGroupName,
+      isGroup: isGroupChat,
+      bodyPreview: copy.body,
+      mediaType: pushMediaType,
+    };
+
+    // `metadata` is added by migration 20270110000000. If that migration has not
+    // been applied yet the insert would fail and the notification would be lost,
+    // so fall back to the base row rather than dropping the event.
+    let { data: eventRow, error: eventError } = await admin
       .from('notification_events')
-      .insert({
-        user_id: userId,
-        category: copy.pref,
-        actor_id: actorId,
-        conversation_id: conversationId,
-        message_id: messageId,
-        story_id: storyId,
-        call_id: callId,
-        msg_type: msgType,
-        title,
-        body,
-        deep_link: copy.url,
-      })
+      .insert({ ...eventRowBase, metadata: eventMetadata })
       .select('id')
       .maybeSingle();
 
-    if (eventRow?.id) {
+    if (eventError) {
+      ({ data: eventRow } = await admin
+        .from('notification_events')
+        .insert(eventRowBase)
+        .select('id')
+        .maybeSingle());
+    }
+
+    if (eventRow?.id && claim) {
       await admin
         .from('notification_deliveries')
         .update({ event_id: eventRow.id })
@@ -1088,11 +1078,17 @@ Deno.serve(async (req) => {
       return true;
     });
 
-    if (!subs?.length && !fcmTokens?.length) {
-      await admin
-        .from('notification_deliveries')
-        .update({ status: 'skipped', reason: 'no_subscription' })
-        .eq('id', claim.id);
+    // OneSignal targets the user through `external_id`, so a device that never
+    // wrote an `fcm_tokens` row is still reachable. Only treat the recipient as
+    // having no device when every transport is empty.
+    const osConfig = await loadOneSignalConfig(admin);
+    if (!subs?.length && !fcmTokens?.length && !osConfig) {
+      if (claim) {
+        await admin
+          .from('notification_deliveries')
+          .update({ status: 'skipped', reason: 'no_subscription' })
+          .eq('id', claim.id);
+      }
       summary.skipped += 1;
       continue;
     }
@@ -1131,6 +1127,145 @@ Deno.serve(async (req) => {
     // One notification per message: the app token is tried first, and Web Push is
     // used only when no app push was accepted (no token, FCM disabled or failing).
 
+    // OneSignal fan-out. Same title, body and redaction decision as Web Push —
+    // the privacy rule is applied once, before either transport is touched.
+    if (osConfig) {
+      const isCall = copy.pref === 'audio_calls' || copy.pref === 'video_calls';
+      const pushType =
+        category === 'call_end'
+          ? 'call_ended'
+          : isCall
+            ? missedCall
+              ? 'missed_call'
+              : 'call'
+            : 'message';
+      const isVideoCall = copy.pref === 'video_calls';
+      // Privacy is applied per recipient, once, before either transport.
+      const showPreview = !prefs.hide_content_on_lock_screen;
+      const showSender = !prefs.hide_content_on_lock_screen;
+
+      // A redacted notification keeps its generic wording; otherwise the real
+      // sender name and the real preview travel to the shade.
+      const headings = showSender ? title : 'Mesta Chat';
+      // A group alert must name the sender: the title is the group, so without
+      // the prefix the body alone does not say who spoke. Direct messages
+      // already carry the sender in the title, so they stay unprefixed. The
+      // `data` payload keeps the bare preview because the Android client
+      // composes its own banner from senderName + bodyPreview.
+      const contents = showPreview
+        ? isGroupChat && pushSenderName
+          ? `${pushSenderName}: ${body}`
+          : body
+        : 'New message';
+
+      let data: Record<string, string>;
+      let collapseId: string | undefined;
+      let ttlSeconds = 2419200;
+      let androidChannelId = 'mesta_chat_messages_v4';
+
+      if (pushType === 'call_ended') {
+        // Minimal stop signal. The app only needs to know which call to
+        // dismiss, so nothing else is attached. Same collapse id as the ring,
+        // so the stop replaces the ringing notification instead of stacking.
+        androidChannelId = 'mesta_chat_calls_v5';
+        ttlSeconds = 45;
+        collapseId = callId ?? undefined;
+        data = {
+          type: 'call_ended',
+          status: 'ended',
+          callId: callId ?? '',
+          chatId: conversationId ?? '',
+          recipientId: userId,
+          callerName: title,
+          callerAvatar: actorAvatar ?? '',
+          avatarUrl: actorAvatar ?? '',
+          callType: isVideoCall ? 'video' : 'audio',
+          isGroup: isGroupChat ? 'true' : 'false',
+          isGroupChat: isGroupChat ? 'true' : 'false',
+          deepLink: copy.url,
+        };
+        if (groupCallId) data.groupCallId = groupCallId;
+      } else if (pushType === 'call') {
+        androidChannelId = 'mesta_chat_calls_v5';
+        ttlSeconds = 45;
+        collapseId = callId ?? undefined;
+        data = {
+          // The app routes on this: a group call joins by conversation, a 1:1
+          // call answers the already-ringing context.
+          type: isGroupChat ? 'group_call' : 'incoming_call',
+          callId: callId ?? '',
+          chatId: conversationId ?? '',
+          callerName: title,
+          callerAvatar: actorAvatar ?? '',
+          avatarUrl: actorAvatar ?? '',
+          callType: isVideoCall ? 'video' : 'audio',
+          title,
+          body: isGroupChat
+            ? isVideoCall
+              ? 'Incoming group video call'
+              : 'Incoming group voice call'
+            : isVideoCall
+              ? 'Incoming video call'
+              : 'Incoming voice call',
+          callerId: actorId ?? '',
+          senderId: actorId ?? '',
+          senderName: pushSenderName,
+          recipientId: userId,
+          isGroup: isGroupChat ? 'true' : 'false',
+          isGroupChat: isGroupChat ? 'true' : 'false',
+          groupName: pushGroupName,
+          muted: recipientMuted ? 'true' : 'false',
+          deepLink: copy.url,
+        };
+        // Only a group call has a group call id. A 1:1 call must not carry the
+        // key at all, or the app treats it as a group call.
+        if (groupCallId) data.groupCallId = groupCallId;
+      } else {
+        data = {
+          type: 'message',
+          chatId: conversationId ?? '',
+          title: showSender ? title : 'Mesta Chat',
+          body: showPreview ? body : 'New message',
+          // The app renders its own banner, so it needs the sender name and a
+          // preview string as separate keys rather than parsing the title.
+          senderName: showSender ? pushSenderName : 'Mesta Chat',
+          groupName: showSender ? pushGroupName : 'Mesta Chat',
+          bodyPreview: showPreview ? body : 'New message',
+          mediaType: pushMediaType,
+          senderId: actorId ?? '',
+          recipientId: userId,
+          isGroup: isGroupChat ? 'true' : 'false',
+          isGroupChat: isGroupChat ? 'true' : 'false',
+          secret: 'false',
+          senderAvatar: actorAvatar ?? '',
+          avatarUrl: actorAvatar ?? '',
+          showPreview: showPreview ? 'true' : 'false',
+          showSender: showSender ? 'true' : 'false',
+          url: copy.url,
+          deepLink: copy.url,
+          category: copy.pref,
+          messageId: messageId ?? '',
+          eventId: eventRow?.id ?? '',
+          redacted: redacted ? 'true' : 'false',
+          silent: silent ? 'true' : 'false',
+        };
+      }
+
+      const result = await sendOneSignal(osConfig, {
+        externalId: userId,
+        headings,
+        contents,
+        data,
+        androidChannelId,
+        ttlSeconds,
+        collapseId,
+      });
+
+      if (result.ok) {
+        delivered += 1;
+      } else {
+        lastError = `OneSignal ${result.status}: ${result.body}`;
+        if (category === 'test') probeError = lastError;
     // FCM fan-out. Same title, body and redaction decision as Web Push — the
     // privacy rule is applied once, before either transport is touched.
     if (fcmTokens?.length) {
@@ -1267,6 +1402,11 @@ Deno.serve(async (req) => {
           }
         }
       }
+    } else {
+      // No app id or no REST key. Say so explicitly rather than reporting a
+      // bare `push_failed`, so the delivery row names the real cause.
+      lastError = 'onesignal_not_configured';
+      if (category === 'test') probeError = lastError;
     }
 
     for (const sub of delivered > 0 ? [] : (subs ?? [])) {

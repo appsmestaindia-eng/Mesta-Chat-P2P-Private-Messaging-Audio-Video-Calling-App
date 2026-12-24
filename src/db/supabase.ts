@@ -14,3 +14,5 @@ export const supabase = createClient<Database>(supabaseUrl, supabaseAnonKey, {
 
 export const MEDIA_BUCKET = 'media';
 export const AVATAR_BUCKET = 'avatars';
+/** Private bucket for View Once media. No read policy: signed URLs only. */
+export const PEEK_BUCKET = 'peek_media';

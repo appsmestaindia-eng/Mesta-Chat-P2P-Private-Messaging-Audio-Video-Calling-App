@@ -101,6 +101,18 @@ Deno.serve(async (req) => {
     return json({ error: `Unsupported platform "${platform}".` }, 400);
   }
 
+  // Android 5.11 and later receive push through OneSignal, which addresses the
+  // user by `external_id` and needs no token. Registering a token from those
+  // builds would put a device back on the retired direct-FCM band, so the
+  // registration is accepted and ignored rather than stored.
+  const appVersion = text(body.appVersion, 60) ?? '';
+  const versionParts = appVersion.split('.').map((part) => Number.parseInt(part, 10));
+  const major = Number.isFinite(versionParts[0]) ? versionParts[0] : 0;
+  const minor = Number.isFinite(versionParts[1]) ? versionParts[1] : 0;
+  if (major > 5 || (major === 5 && minor >= 11)) {
+    return json({ ok: true, retired: true, reason: 'onesignal' });
+  }
+
   const now = new Date().toISOString();
   const base = {
     token,

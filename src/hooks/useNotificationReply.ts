@@ -12,63 +12,95 @@ import { onNativeAction, reportReply } from '@/lib/androidApp';
  * WebCrypto context and are never handed to the SW. So the SW posts the typed
  * text here, and this hook does the encryption and the send.
  *
- * Queued replies are stored already-encrypted, so an offline queue never puts
- * plaintext at rest.
+ * Two rules shape this file:
+ *
+ * 1. Dedupe by `clientMessageId`. Android generates the id once per reply and
+ *    reuses it on every retry, so the id becomes the message primary key. A
+ *    second insert with the same key is rejected by the database, which is what
+ *    makes a retried reply land exactly once.
+ * 2. Queue until auth and the conversation key are both ready. The queue is
+ *    held in memory only — a reply waiting for its key is never written to
+ *    disk, so plaintext never sits at rest.
  */
 
-interface QueuedReply {
-  id: string;
+interface PendingReply {
+  clientMessageId: string;
   conversationId: string;
-  ciphertext: string;
-  iv: string;
-  createdAt: number;
+  text: string;
+  attempts: number;
 }
 
-const QUEUE_KEY = 'mesta:pending-replies';
-const MAX_QUEUE = 20;
+const pending: PendingReply[] = [];
+const MAX_ATTEMPTS = 40;
+let retryTimer: ReturnType<typeof setInterval> | null = null;
 
-function readQueue(): QueuedReply[] {
+/** Ids already handed to the database, so a duplicate event is a no-op. */
+const seen = new Set<string>();
+
+async function trySend(item: PendingReply): Promise<boolean> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (!sessionData.session) return false;
+
+  let ciphertext: string;
+  let iv: string;
   try {
-    const raw = localStorage.getItem(QUEUE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    ({ ciphertext, iv } = await encryptMessage(item.conversationId, item.text));
   } catch {
-    return [];
+    // No key for this conversation yet. Keep it queued; the key arrives when
+    // the conversation is opened or the key bundle syncs.
+    return false;
+  }
+
+  try {
+    await sendMessage({
+      id: item.clientMessageId,
+      conversation_id: item.conversationId,
+      ciphertext,
+      iv,
+      msg_type: 'text',
+    });
+    return true;
+  } catch (err) {
+    // `sendMessage` already treats a duplicate primary key as success and
+    // returns the stored row, so anything thrown here is a real failure: the
+    // message did not reach the database. Keep it queued and never report it as
+    // sent — a false "Reply sent." is worse than a visible failure.
+    console.error('[reply] send failed:', err);
+    return false;
   }
 }
 
-function writeQueue(items: QueuedReply[]): void {
-  try {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(items.slice(-MAX_QUEUE)));
-  } catch {
-    // Storage full or blocked — the reply is dropped rather than retried forever.
-  }
-}
-
-async function flushQueue(): Promise<void> {
-  const queue = readQueue();
-  if (queue.length === 0) return;
-
-  const remaining: QueuedReply[] = [];
-
-  for (const item of queue) {
-    try {
-      await sendMessage({
-        id: item.id,
-        conversation_id: item.conversationId,
-        ciphertext: item.ciphertext,
-        iv: item.iv,
-        msg_type: 'text',
-      });
-    } catch {
-      // Keep it for the next reconnect. The id makes a later retry idempotent,
-      // so a reply that actually landed will not be duplicated.
-      remaining.push(item);
+async function drain(): Promise<void> {
+  if (pending.length === 0) return;
+  const still: PendingReply[] = [];
+  for (const item of pending) {
+    const ok = await trySend(item);
+    if (ok) {
+      toast.success('Reply sent.');
+      continue;
+    }
+    item.attempts += 1;
+    if (item.attempts < MAX_ATTEMPTS) {
+      still.push(item);
+    } else {
+      // Out of retries. Say so instead of leaving the user believing it landed.
+      toast.error('Reply not delivered. Open the chat to send it.');
     }
   }
+  pending.length = 0;
+  pending.push(...still);
+}
 
-  writeQueue(remaining);
+function startRetry(): void {
+  if (retryTimer) return;
+  retryTimer = setInterval(() => {
+    if (pending.length === 0) {
+      if (retryTimer) clearInterval(retryTimer);
+      retryTimer = null;
+      return;
+    }
+    void drain();
+  }, 3000);
 }
 
 /** A reply can start the app, before the keys have finished loading. */
@@ -85,67 +117,30 @@ async function encryptWhenReady(conversationId: string, text: string) {
 
 export function useNotificationReply(): void {
   useEffect(() => {
-    const handle = async (event: MessageEvent) => {
+    const handle = (event: MessageEvent) => {
       const payload = event.data;
       if (!payload || payload.type !== 'mesta:notification-reply') return;
 
       const conversationId: string | null = payload.conversationId ?? null;
       const text: string = typeof payload.text === 'string' ? payload.text.trim() : '';
+      // Android's stable idempotency key. Fall back to a generated id only if an
+      // older build omitted it.
+      const clientMessageId: string =
+        typeof payload.clientMessageId === 'string' && payload.clientMessageId
+          ? payload.clientMessageId
+          : crypto.randomUUID();
 
       if (!conversationId || !text) return;
+      if (seen.has(clientMessageId)) return;
+      seen.add(clientMessageId);
 
-      // An expired session must not send. The SW has no auth context, so the
-      // check happens here where the session actually lives.
-      const { data: sessionData } = await supabase.auth.getSession();
-      if (!sessionData.session) {
-        reportReply(conversationId, text, false);
-        toast.error('Session expired. Open MestaChat to sign in again.');
-        return;
-      }
-
-      let ciphertext: string;
-      let iv: string;
-      try {
-        ({ ciphertext, iv } = await encryptWhenReady(conversationId, text));
-      } catch {
-        reportReply(conversationId, text, false);
-        // No key for this conversation yet — the reply cannot be encrypted, so it
-        // must not be sent. Opening the chat lets the key arrive first.
-        toast.error('Encryption key not ready. Open the chat to reply.');
-        return;
-      }
-
-      // Generated once, reused on every retry: the insert is idempotent, so a
-      // reply that already landed is never duplicated.
-      const id = crypto.randomUUID();
-
-      if (!navigator.onLine) {
-        writeQueue([...readQueue(), { id, conversationId, ciphertext, iv, createdAt: Date.now() }]);
-        reportReply(conversationId, text, false);
-        toast.success('Reply queued — it will send when you reconnect.');
-        return;
-      }
-
-      try {
-        await sendMessage({
-          id,
-          conversation_id: conversationId,
-          ciphertext,
-          iv,
-          msg_type: 'text',
-          preview_text: text,
-        });
-        reportReply(conversationId, text, true);
-        toast.success('Reply sent.');
-      } catch {
-        writeQueue([...readQueue(), { id, conversationId, ciphertext, iv, createdAt: Date.now() }]);
-        reportReply(conversationId, text, false);
-        toast.error('Reply queued — it will send when you reconnect.');
-      }
+      pending.push({ clientMessageId, conversationId, text, attempts: 0 });
+      startRetry();
+      void drain();
     };
 
     const onOnline = () => {
-      void flushQueue();
+      void drain();
     };
 
     navigator.serviceWorker?.addEventListener('message', handle);
@@ -157,13 +152,15 @@ export function useNotificationReply(): void {
     });
     window.addEventListener('online', onOnline);
 
-    // A queue left over from a previous session is flushed on load.
-    if (navigator.onLine) void flushQueue();
+    // A reply that arrived while the page was still booting is drained here.
+    void drain();
 
     return () => {
       offNative();
       navigator.serviceWorker?.removeEventListener('message', handle);
       window.removeEventListener('online', onOnline);
+      if (retryTimer) clearInterval(retryTimer);
+      retryTimer = null;
     };
   }, []);
 }

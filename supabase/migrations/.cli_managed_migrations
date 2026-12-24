@@ -44,3 +44,7 @@
 20261221174447_message_delete_media_path.sql
 20261222070839_call_ended_all_transitions.sql
 20270105000000_message_deletion_undo.sql
+20270112000000_add_group_members_returns_count.sql
+20261224125959_mesta_peek.sql
+20261224130232_mesta_peek_nullable_args.sql
+20261224130349_mesta_peek_indexes.sql

@@ -20,7 +20,63 @@ function fromB64Url(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+/**
+ * The Android shell exposes BiometricPrompt through a JS bridge. WebAuthn's
+ * platform authenticator is unreliable inside a WebView, so the bridge is tried
+ * first and WebAuthn is the fallback for browsers.
+ *
+ * The bridge contract is deliberately tolerant: a method may return a boolean,
+ * a status string, or a JSON object, and any of those is accepted.
+ */
+type NativeBridge = {
+  authenticateBiometric?: () => unknown;
+  biometricPrompt?: () => unknown;
+  promptBiometric?: () => unknown;
+};
+
+function nativeBridge(): NativeBridge | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { AndroidApp?: NativeBridge; MestaNative?: NativeBridge };
+  return win.AndroidApp ?? win.MestaNative ?? null;
+}
+
+function bridgeMethod(bridge: NativeBridge): (() => unknown) | null {
+  return bridge.authenticateBiometric ?? bridge.biometricPrompt ?? bridge.promptBiometric ?? null;
+}
+
+export function nativeBiometricAvailable(): boolean {
+  const bridge = nativeBridge();
+  return Boolean(bridge && bridgeMethod(bridge));
+}
+
+/** Returns null when no native bridge answered, so the caller can fall back. */
+async function runNativeBiometric(): Promise<boolean | null> {
+  const bridge = nativeBridge();
+  if (!bridge) return null;
+  const method = bridgeMethod(bridge);
+  if (!method) return null;
+  try {
+    const result = await method.call(bridge);
+    if (typeof result === 'boolean') return result;
+    if (typeof result === 'string') {
+      const value = result.trim().toLowerCase();
+      if (['true', 'success', 'ok', 'authenticated'].includes(value)) return true;
+      if (['false', 'fail', 'failed', 'cancel', 'cancelled', 'canceled'].includes(value)) return false;
+      try {
+        const parsed = JSON.parse(result) as { success?: boolean };
+        if (typeof parsed?.success === 'boolean') return parsed.success;
+      } catch {
+        // Not JSON — treat as no answer.
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function deviceAuthSupported(): Promise<boolean> {
+  if (nativeBiometricAvailable()) return true;
   if (typeof window === 'undefined' || !window.PublicKeyCredential) return false;
   try {
     return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
@@ -47,6 +103,12 @@ export async function enrollDeviceAuth(
 ): Promise<{ ok: boolean; error?: string }> {
   if (!(await deviceAuthSupported())) {
     return { ok: false, error: 'This device has no fingerprint or face unlock available.' };
+  }
+  // The native shell owns the credential; there is nothing to enrol in the web
+  // layer, so record the enrolment and let BiometricPrompt verify later.
+  if (nativeBiometricAvailable()) {
+    window.localStorage.setItem(KEY(userId), 'native');
+    return { ok: true };
   }
   try {
     const credential = (await navigator.credentials.create({
@@ -80,8 +142,13 @@ export async function enrollDeviceAuth(
 }
 
 export async function verifyDeviceAuth(userId: string): Promise<boolean> {
+  // Native BiometricPrompt first — fingerprint or face, whichever the device
+  // enrolled. A null answer means no bridge, so WebAuthn takes over.
+  const native = await runNativeBiometric();
+  if (native !== null) return native;
+
   const stored = window.localStorage.getItem(KEY(userId));
-  if (!stored) return false;
+  if (!stored || stored === 'native') return false;
   try {
     const assertion = await navigator.credentials.get({
       publicKey: {

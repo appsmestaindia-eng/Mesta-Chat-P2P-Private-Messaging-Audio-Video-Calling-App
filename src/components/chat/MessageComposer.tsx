@@ -1,11 +1,15 @@
 import { playRecordCancel, playRecordStart, playRecordStop } from '@/lib/sounds';
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
+  Camera,
   Clock,
+  Eye,
   Loader2,
   Lock,
+  MapPin,
   Mic,
   Paperclip,
+  Plus,
   Send,
   Smile,
   Square,
@@ -33,8 +37,12 @@ import { createScheduledMessage } from '@/services/scheduledMessages';
 import { ScheduleMessageDialog } from './ScheduleMessageDialog';
 import { sendMessage } from '@/services/api';
 import { scheduleMessage } from '@/services/chatTools';
+import { LocationShareDialog } from './LocationShareDialog';
+import { InAppCamera } from './InAppCamera';
+import { encryptLocation, type LocationPayload } from '@/lib/location';
 import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
 import { uploadEncryptedMedia } from '@/services/storage';
+import { sendPeek, VIEW_ONCE_EXPIRY_OPTIONS } from '@/services/peek';
 import { fetchDirectPeer } from '@/services/api';
 import { isOnline, waitForOnline } from '@/lib/presence';
 import { DIRECT_LIMIT } from '@/lib/p2pTransfer';
@@ -81,7 +89,15 @@ export function MessageComposer({
   autoFocus = false,
 }: MessageComposerProps) {
   const [text, setText] = useState('');
+  const [attachOpen, setAttachOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
+  /** View Once: the next message can be opened exactly once. */
+  const [peekMode, setPeekMode] = useState(false);
+  /** Self-destruct timer for an unread View Once message, in seconds. */
+  const [peekExpiry, setPeekExpiry] = useState<number | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const longPressFired = useRef(false);
 
@@ -185,6 +201,30 @@ export function MessageComposer({
     const body = text.trim();
     if (!body || !keyAvailable || !userId) return;
 
+    if (peekMode) {
+      setSending(true);
+      try {
+        const row = await sendPeek({
+          conversationId,
+          userId,
+          msgType: 'text',
+          text: body,
+          replyToId: replyTo?.id ?? null,
+          expiresInSeconds: peekExpiry,
+        });
+        setText('');
+        onCancelReply();
+        setPeekMode(false);
+        setPeekExpiry(null);
+        onSent(row);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'The View Once message could not be sent.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     // Paint the bubble first. Encryption and the network round trip happen after
     // the message is already on screen, so the composer never feels blocked.
     const messageId = crypto.randomUUID();
@@ -263,9 +303,15 @@ export function MessageComposer({
     void sendText();
   };
 
-  const handleFile = async (event: ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);
     event.target.value = '';
+    void handleFiles(picked);
+  };
+
+  // The camera hands over a File directly, so the upload path takes an array
+  // rather than an input event. Everything below is the original logic.
+  const handleFiles = async (picked: File[]) => {
     if (!picked.length) return;
 
     // Tell the other side what is being sent instead of leaving them on a
@@ -340,6 +386,19 @@ export function MessageComposer({
 
   const uploadAndSend = async (file: File, type: MessageType, captionText: string) => {
     if (!userId) throw new Error('Not signed in.');
+    if (peekMode) {
+      const row = await sendPeek({
+        conversationId,
+        userId,
+        msgType: type,
+        text: captionText,
+        file,
+        replyToId: replyTo?.id ?? null,
+        expiresInSeconds: peekExpiry,
+      });
+      onSent(row);
+      return row;
+    }
     const { path, meta } = await uploadEncryptedMedia(conversationId, userId, file);
     const { ciphertext, iv } = await encryptMessage(conversationId, captionText);
     const row = await sendMessage({
@@ -434,6 +493,30 @@ export function MessageComposer({
 
   const sendVoice = async () => {
     if (!pendingVoice) return;
+    if (peekMode) {
+      setUploading(true);
+      try {
+        const row = await sendPeek({
+          conversationId,
+          userId,
+          msgType: 'voice',
+          file: pendingVoice.file,
+          mediaMeta: { duration: pendingVoice.duration },
+          replyToId: replyTo?.id ?? null,
+          expiresInSeconds: peekExpiry,
+        });
+        onSent(row);
+        onCancelReply();
+        discardVoice();
+        setPeekMode(false);
+        setPeekExpiry(null);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'The View Once message could not be sent.');
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
     setUploading(true);
     try {
       const { path, meta } = await uploadEncryptedMedia(conversationId, userId, pendingVoice.file, {
@@ -522,6 +605,52 @@ export function MessageComposer({
   const busy = sending || uploading;
   const canSend = keyAvailable && text.trim().length > 0 && !busy;
 
+  /**
+   * A location is an ordinary E2EE message: the payload is encrypted with the
+   * conversation key before it leaves the device, and `preview_text` carries
+   * only the word "Location" so no coordinate reaches a plaintext column or a
+   * lock-screen preview.
+   */
+  const handleShareLocation = async (payload: LocationPayload): Promise<string | null> => {
+    const messageId = crypto.randomUUID();
+    const tempId = `temp-${messageId}`;
+    const replyId = replyTo?.id ?? null;
+    onOptimistic({
+      id: tempId,
+      conversation_id: conversationId,
+      sender_id: userId,
+      ciphertext: '',
+      iv: '',
+      msg_type: 'location',
+      media_path: null,
+      media_meta: null,
+      reply_to_id: replyId,
+      created_at: new Date().toISOString(),
+      expires_at: null,
+      deleted_for_everyone: false,
+      edited_at: null,
+      optimistic_plaintext: null,
+    } as unknown as Message);
+    onCancelReply();
+    try {
+      const { ciphertext, iv } = await encryptLocation(conversationId, payload);
+      const row = await sendMessage({
+        id: messageId,
+        conversation_id: conversationId,
+        ciphertext,
+        iv,
+        msg_type: 'location',
+        reply_to_id: replyId,
+        preview_text: 'Location',
+      });
+      onSent(row, tempId);
+      return row.id;
+    } catch (err) {
+      onSendFailed(tempId);
+      throw err;
+    }
+  };
+
   return (
     <>
     <div className="shrink-0 border-t border-border bg-background pb-[var(--inset-bottom)]">
@@ -532,6 +661,50 @@ export function MessageComposer({
             <span className="font-semibold text-foreground">Encryption key not on this device.</span>{' '}
             Open this chat on another signed-in device so it can share the key with this browser.
           </p>
+        </div>
+      )}
+
+      {peekMode && (
+        <div className="border-b border-border bg-accent/10 px-4 py-2 md:px-6">
+          <div className="flex items-center gap-2">
+            <Eye className="h-4 w-4 shrink-0 text-accent" />
+            <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
+              <span className="font-semibold">View Once is on.</span> The recipient can open this
+              once, then it is gone.
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0"
+              onClick={() => {
+                setPeekMode(false);
+                setPeekExpiry(null);
+              }}
+              aria-label="Turn off View Once"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6">
+            <span className="text-[11px] text-muted-foreground">If unopened, delete after</span>
+            {VIEW_ONCE_EXPIRY_OPTIONS.map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                onClick={() => setPeekExpiry(option.seconds)}
+                aria-pressed={peekExpiry === option.seconds}
+                className={cn(
+                  'h-7 rounded-full border px-2.5 text-[11px] font-medium transition-colors',
+                  peekExpiry === option.seconds
+                    ? 'border-accent bg-accent text-accent-foreground'
+                    : 'border-border text-muted-foreground hover:bg-muted',
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -608,13 +781,42 @@ export function MessageComposer({
                 rows={2}
                 className="mb-3 min-h-11 resize-none bg-card px-3 py-2 text-sm"
               />
+              <button
+                type="button"
+                onClick={() => setPeekMode((value) => !value)}
+                aria-pressed={peekMode}
+                className={cn(
+                  'mb-3 flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors',
+                  peekMode
+                    ? 'border-accent bg-accent/10'
+                    : 'border-border hover:bg-muted',
+                )}
+              >
+                <Eye
+                  className={cn('h-4 w-4 shrink-0', peekMode ? 'text-accent' : 'text-muted-foreground')}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold text-foreground">View Once</span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {peekMode ? 'Opens once, then it is gone' : 'Send as a normal attachment'}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                    peekMode ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {peekMode ? 'On' : 'Off'}
+                </span>
+              </button>
               <div className="flex items-center justify-end gap-2">
               <Button type="button" variant="ghost" onClick={discardMedia} disabled={uploading}>
                 Discard
               </Button>
               <Button type="button" onClick={() => void sendMedia()} disabled={uploading}>
                 {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                Send
+                {peekMode ? 'Send View Once' : 'Send'}
               </Button>
               </div>
             </div>
@@ -673,7 +875,14 @@ export function MessageComposer({
               <span className="text-sm font-medium tabular-nums">
                 {formatDuration(pendingVoice.duration)}
               </span>
-              <span className="ed-meta">Voice message ready</span>
+              {peekMode ? (
+                <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
+                  <Eye className="h-3 w-3" />
+                  View Once
+                </span>
+              ) : (
+                <span className="ed-meta">Voice message ready</span>
+              )}
               <div className="ml-auto flex items-center gap-1.5">
                 <Button
                   type="button"
@@ -711,18 +920,80 @@ export function MessageComposer({
           className="hidden"
           onChange={(event) => void handleFile(event)}
         />
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={(event) => void handleFile(event)}
+        />
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="h-11 w-11 shrink-0"
-          onClick={() => fileRef.current?.click()}
-          disabled={!keyAvailable || busy || recording}
-          aria-label="Attach a file"
-        >
-          {uploading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Paperclip className="h-5 w-5" />}
-        </Button>
+        {text.trim().length === 0 && (
+          <>
+            <Popover open={attachOpen} onOpenChange={setAttachOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-11 w-11 shrink-0"
+                  disabled={!keyAvailable || busy || recording}
+                  aria-label="Add an attachment"
+                >
+                  {uploading ? (
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                  ) : (
+                    <Plus className="h-5 w-5" />
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="start" className="w-44 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    setLocationOpen(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted"
+                >
+                  <MapPin className="h-4 w-4 text-primary" />
+                  Location
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    fileRef.current?.click();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted"
+                >
+                  <Paperclip className="h-4 w-4 text-muted-foreground" />
+                  Attachments
+                </button>
+                <div className="my-1 h-px bg-border" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    setPeekMode((value) => !value);
+                  }}
+                  aria-pressed={peekMode}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted"
+                >
+                  <Eye className="h-4 w-4 text-accent" />
+                  <span className="min-w-0 flex-1 text-left">View Once</span>
+                  {peekMode && (
+                    <span className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent-foreground">
+                      On
+                    </span>
+                  )}
+                </button>
+              </PopoverContent>
+            </Popover>
+
+          </>
+        )}
 
         <Popover open={emojiOpen} onOpenChange={setEmojiOpen}>
           <PopoverTrigger asChild>
@@ -767,6 +1038,20 @@ export function MessageComposer({
             'max-h-[132px] focus-visible:ring-1 focus-visible:ring-ring',
           )}
         />
+
+        {text.trim().length === 0 && !recording && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-12 w-12 shrink-0 rounded-full"
+            onClick={() => setCameraOpen(true)}
+            disabled={!keyAvailable || busy}
+            aria-label="Open camera"
+          >
+            <Camera className="h-5 w-5" />
+          </Button>
+        )}
 
         {recording ? (
           <Button
@@ -831,6 +1116,19 @@ export function MessageComposer({
           onCancelReply();
           toast.success('Message scheduled.');
         }}
+      />
+
+      <InAppCamera
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(file) => void handleFiles([file])}
+      />
+
+      <LocationShareDialog
+        conversationId={conversationId}
+        open={locationOpen}
+        onOpenChange={setLocationOpen}
+        onShare={handleShareLocation}
       />
 
       <DirectTransferDialog
