@@ -1,3 +1,4 @@
+import { isNativeApp } from '@/lib/platform';
 import { db } from '@/services/db';
 
 const VAPID_PUBLIC_KEY = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined) ?? '';
@@ -34,7 +35,7 @@ export function notificationPermission(): NotificationPermission | 'unsupported'
 }
 
 export async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (!('serviceWorker' in navigator)) return null;
+  if (!('serviceWorker' in navigator) || isNativeApp()) return null;
   try {
     return await navigator.serviceWorker.register('/sw.js');
   } catch {

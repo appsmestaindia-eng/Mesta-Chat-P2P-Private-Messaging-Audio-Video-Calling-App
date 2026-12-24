@@ -1,8 +1,8 @@
+import { SessionLoader } from '@/components/common/SessionLoader';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
-import { Loader2 } from 'lucide-react';
 import { KeyBackupGate } from '@/components/security/KeyBackupGate';
 import { fetchServerLockout } from '@/lib/appLock';
 import { ShieldAlert } from 'lucide-react';
@@ -37,11 +37,7 @@ export function RouteGuard({ children, requireAdmin = false }: RouteGuardProps) 
   }, [lockoutMs]);
 
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
-    );
+    return <SessionLoader />;
   }
 
   if (!user) {

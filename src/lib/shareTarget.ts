@@ -40,6 +40,21 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+/** The Android share sheet parks its files here, as the service worker does on the web. */
+export async function saveSharedPayload(payload: SharedPayload): Promise<void> {
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      tx.objectStore(STORE).put(payload);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function readSharedPayload(id: string): Promise<SharedPayload | null> {
   const db = await openDb();
   try {

@@ -4,6 +4,8 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.app.PictureInPictureParams;
+import android.content.res.Configuration;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -15,14 +17,14 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.webkit.WebResourceError;
-import android.webkit.WebResourceRequest;
+import android.util.Rational;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
-import com.getcapacitor.BridgeWebViewClient;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -32,6 +34,20 @@ public class MainActivity extends BridgeActivity {
     private static volatile boolean foreground;
     private static volatile String openChat = "";
     private static volatile boolean returnToBack;
+    private static volatile boolean callActive;
+    private boolean choosingScreen;
+    /** Screenshot holds from the page: secret chats and profile views. */
+    public static class SecureBridge {
+        @JavascriptInterface
+        public void set(boolean on) {
+            MainActivity activity = instance;
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                if (on) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            });
+        }
+    }
     private static final Handler HANDLER = new Handler(Looper.getMainLooper());
     private static final Map<String, Runnable> PENDING_REPLIES = new HashMap<>();
     private ActivityResultLauncher<Intent> captureLauncher;
@@ -57,18 +73,9 @@ public class MainActivity extends BridgeActivity {
         // An interface is only visible to pages loaded after it is added.
         WebView webView = getBridge().getWebView();
         webView.addJavascriptInterface(new MestaBridge(getApplicationContext()), "MestaNative");
-        // With no connection and nothing cached, show a page that reconnects by itself.
-        getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
-            @Override
-            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                super.onReceivedError(view, request, error);
-                if (request.isForMainFrame()) {
-                    view.loadUrl("file:///android_asset/public/offline.html?to="
-                        + Uri.encode(getBridge().getServerUrl()));
-                }
-            }
-        });
-        webView.loadUrl(getBridge().getServerUrl());
+        webView.addJavascriptInterface(new SecureBridge(), "MestaSecure");
+        webView.loadUrl(getBridge().getLocalUrl());
+        if (savedInstanceState == null) handleIncoming(getIntent());
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(this)) {
             requestNotificationPermission();
@@ -115,6 +122,65 @@ public class MainActivity extends BridgeActivity {
         openChat = chatId == null ? "" : chatId;
     }
 
+    static void setCallActive(boolean active) {
+        callActive = active;
+        MainActivity activity = instance;
+        if (activity != null) activity.runOnUiThread(activity::updateAutoPip);
+    }
+
+    private PictureInPictureParams pipParams() {
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+            .setAspectRatio(new Rational(9, 16));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(callActive && !choosingScreen);
+        }
+        return builder.build();
+    }
+
+    private void updateAutoPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams());
+    }
+
+    /** Leaving the app during a call keeps it on screen in a small window. */
+    @Override
+    public void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!callActive || choosingScreen || Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+            || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return;
+        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            enterPictureInPictureMode(pipParams());
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        emit(inPip ? "mesta:pip" : "mesta:pip-exit");
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIncoming(intent);
+    }
+
+    /** A shared file or a chat.mesta.in link from another app. */
+    private void handleIncoming(Intent intent) {
+        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (IncomingShare.matches(intent)) {
+            IncomingShare.save(getApplicationContext(), intent, () -> emit("mesta:native-share"));
+            return;
+        }
+        Uri link = intent.getData();
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || link == null
+            || !"chat.mesta.in".equals(link.getHost()) || link.getEncodedPath() == null) return;
+        String url = link.getEncodedPath()
+            + (link.getEncodedQuery() == null ? "" : "?" + link.getEncodedQuery())
+            + (link.getEncodedFragment() == null ? "" : "#" + link.getEncodedFragment());
+        MestaBridge.queueAction(this, "open", ChatNotifications.json("url", url));
+        emit("mesta:native-action");
+    }
+
     static void returnToBackAfterAction(boolean value) {
         returnToBack = value;
     }
@@ -148,6 +214,10 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         foreground = true;
+        if (choosingScreen) {
+            choosingScreen = false;
+            updateAutoPip();
+        }
         MestaMessagingService.stopAllRinging(this);
         emit("mesta:native-action");
     }
@@ -185,6 +255,9 @@ public class MainActivity extends BridgeActivity {
         MainActivity activity = instance;
         if (activity == null) return;
         activity.runOnUiThread(() -> {
+            // The consent dialog must not push the call into a small window.
+            activity.choosingScreen = true;
+            activity.updateAutoPip();
             MediaProjectionManager manager = activity.getSystemService(MediaProjectionManager.class);
             // Whole screen only: Android 14+ would otherwise offer "A single app".
             activity.captureLauncher.launch(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE

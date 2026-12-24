@@ -16,6 +16,18 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // A fixed key lets a new APK install over the old one, keeping chats and keys.
+    def keystore = System.getenv("MESTA_KEYSTORE_FILE")
+    if (keystore) {
+        signingConfigs {
+            debug {
+                storeFile file(keystore)
+                storePassword System.getenv("MESTA_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("MESTA_KEY_ALIAS")
+                keyPassword System.getenv("MESTA_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false

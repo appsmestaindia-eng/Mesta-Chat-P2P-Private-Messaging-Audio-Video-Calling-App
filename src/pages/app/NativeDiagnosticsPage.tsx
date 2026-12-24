@@ -1,3 +1,4 @@
+import { nativePushStatus } from '@/lib/androidApp';
 import { useCallback, useEffect, useState } from 'react';
 import { Check, Copy, RefreshCw, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -50,6 +51,39 @@ function Row({ label, value, ok }: { label: string; value: string; ok?: boolean 
         <span className="break-all">{value}</span>
       </span>
     </div>
+  );
+}
+
+function PushStatusCard() {
+  const status = nativePushStatus();
+  if (!status) return null;
+  const yes = (value: boolean) => (value ? 'Yes' : 'NO');
+  const rows: [string, string][] = [
+    ['Notifications allowed', yes(status.notifications)],
+    ['Full-screen calls allowed', yes(status.fullScreenCalls)],
+    ['Battery unrestricted', yes(status.batteryUnrestricted)],
+    ['Push token on this phone', yes(status.token)],
+    [
+      'Last push received',
+      status.lastPushAt
+        ? `${new Date(status.lastPushAt).toLocaleString()} (${status.lastPushType})`
+        : 'Never',
+    ],
+  ];
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Push on this phone</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-1 text-sm">
+        {rows.map(([label, value]) => (
+          <p key={label} className="flex justify-between gap-3">
+            <span>{label}</span>
+            <span className="font-medium">{value}</span>
+          </p>
+        ))}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -113,6 +147,7 @@ export default function NativeDiagnosticsPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 p-4 md:p-6">
+      <PushStatusCard />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h1 className="text-xl font-semibold text-balance md:text-2xl">Native bridge diagnostics</h1>

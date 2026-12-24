@@ -31,6 +31,10 @@ public class MestaMessagingService extends FirebaseMessagingService {
         NotificationManager manager = getSystemService(NotificationManager.class);
         String type = value(data, "type");
         String callId = value(data, "callId");
+        MestaBridge.prefs(this).edit()
+            .putLong("last_push_at", System.currentTimeMillis())
+            .putString("last_push_type", type)
+            .apply();
 
         if ("call_ended".equals(type) || "missed_call".equals(type)) {
             stopRinging(this, callId);
@@ -50,6 +54,7 @@ public class MestaMessagingService extends FirebaseMessagingService {
         String messageId = value(data, "messageId");
         if (!messageId.isEmpty() && !chatId.isEmpty()) {
             if (!ChatNotifications.firstSight(this, messageId)) return;
+            if (MestaBridge.isMuted(this, chatId)) return;
             // The chat on screen already shows the message.
             if (MainActivity.isForeground() && chatId.equals(MainActivity.openChat())) return;
             ChatNotifications.add(this, data);

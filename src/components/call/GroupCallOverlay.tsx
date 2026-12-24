@@ -1,3 +1,4 @@
+import { useAndroidCallWindow } from '@/hooks/useAndroidCallWindow';
 import { BellRing, Mic, MicOff, Minimize2, PhoneOff, Pin, ScreenShare, ScreenShareOff, Users, Video, VideoOff, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -315,7 +316,8 @@ export default function GroupCallOverlay() {
   useEffect(() => {
     if (onCallScreen) setManualMinimized(false);
   }, [onCallScreen]);
-  const minimized = manualMinimized || shouldAutoFloat(phase, onCallScreen);
+  const inSmallWindow = useAndroidCallWindow(phase === 'active' || phase === 'connecting');
+  const minimized = !inSmallWindow && (manualMinimized || shouldAutoFloat(phase, onCallScreen));
   const groupSinkIdsRef = useRef<Set<string>>(new Set());
 
   // The call row carries no title, so the group name is read once per call.

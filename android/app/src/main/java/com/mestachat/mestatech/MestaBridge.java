@@ -1,13 +1,17 @@
 package com.mestachat.mestatech;
 
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.webkit.JavascriptInterface;
+import android.os.Build;
+import android.os.PowerManager;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 /** The `window.MestaNative` object used by src/lib/fcm.ts and src/lib/androidApp.ts. */
 public class MestaBridge {
@@ -108,6 +112,64 @@ public class MestaBridge {
     @JavascriptInterface
     public void actionDone() {
         MainActivity.finishBackgroundAction();
+    }
+
+    /** Keeps this phone quiet for a muted chat even before the server knows. */
+    @JavascriptInterface
+    public void setMutedChat(String chatId, double until) {
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (until > System.currentTimeMillis()) editor.putLong("mute:" + chatId, (long) until);
+        else editor.remove("mute:" + chatId);
+        editor.apply();
+        if (until > System.currentTimeMillis()) ChatNotifications.clear(context, chatId);
+    }
+
+    static boolean isMuted(Context context, String chatId) {
+        return prefs(context).getLong("mute:" + chatId, 0) > System.currentTimeMillis();
+    }
+
+    @JavascriptInterface
+    public String takeShare() {
+        String value = prefs(context).getString("share", null);
+        if (value != null) prefs(context).edit().remove("share").apply();
+        return value;
+    }
+
+    @JavascriptInterface
+    public String readShare(int index, int offset) {
+        return IncomingShare.read(context, index, offset);
+    }
+
+    @JavascriptInterface
+    public void clearShare() {
+        IncomingShare.clear(context);
+    }
+
+    @JavascriptInterface
+    public void setCallActive(boolean active) {
+        MainActivity.setCallActive(active);
+    }
+
+    /** For the diagnostics screen: why a push might not be showing. */
+    @JavascriptInterface
+    public String pushStatus() {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        boolean fullScreen = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            || manager.canUseFullScreenIntent();
+        boolean unrestricted = context.getSystemService(PowerManager.class)
+            .isIgnoringBatteryOptimizations(context.getPackageName());
+        try {
+            return new JSONObject()
+                .put("notifications", manager.areNotificationsEnabled())
+                .put("fullScreenCalls", fullScreen)
+                .put("batteryUnrestricted", unrestricted)
+                .put("token", prefs(context).getString("token", null) != null)
+                .put("lastPushAt", prefs(context).getLong("last_push_at", 0))
+                .put("lastPushType", prefs(context).getString("last_push_type", ""))
+                .toString();
+        } catch (JSONException e) {
+            return "{}";
+        }
     }
 
     @JavascriptInterface

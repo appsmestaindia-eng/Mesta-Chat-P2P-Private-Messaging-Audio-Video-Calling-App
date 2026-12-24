@@ -1,3 +1,4 @@
+import { setNativeMute } from '@/lib/androidApp';
 import {
   Bell,
   CircleDot,
@@ -193,6 +194,14 @@ export function AppLayout() {
       .update({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } as never)
       .eq('user_id', profile.id)
       .then();
+    // Mutes chosen earlier or on another device apply on this phone too.
+    void supabase
+      .from('conversation_members')
+      .select('conversation_id, muted_until')
+      .eq('user_id', profile.id)
+      .then(({ data }) => {
+        for (const row of data ?? []) setNativeMute(row.conversation_id, row.muted_until);
+      });
     return startFcmTokenSync();
   }, [profile?.id]);
 

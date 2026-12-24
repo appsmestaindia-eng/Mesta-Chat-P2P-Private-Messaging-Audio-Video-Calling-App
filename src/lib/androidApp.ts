@@ -10,9 +10,15 @@ interface AndroidBridge {
   replyResult?: (conversationId: string, text: string, sent: boolean) => void;
   actionDone?: () => void;
   setOpenChat?: (conversationId: string) => void;
+  setMutedChat?: (conversationId: string, until: number) => void;
+  setCallActive?: (active: boolean) => void;
+  takeShare?: () => string | null;
+  readShare?: (index: number, offset: number) => string;
+  clearShare?: () => void;
+  pushStatus?: () => string;
 }
 
-function bridge(): AndroidBridge | null {
+export function bridge(): AndroidBridge | null {
   if (typeof window === 'undefined') return null;
   return (window as unknown as { MestaNative?: AndroidBridge }).MestaNative ?? null;
 }
@@ -55,6 +61,32 @@ export function reportActionDone(): void {
 /** The chat on screen needs no notification; pass '' on leaving it. */
 export function setOpenChat(conversationId: string): void {
   bridge()?.setOpenChat?.(conversationId);
+}
+
+export function setNativeMute(conversationId: string, until: string | null): void {
+  bridge()?.setMutedChat?.(conversationId, until ? Date.parse(until) : 0);
+}
+
+export function setCallActive(active: boolean): void {
+  bridge()?.setCallActive?.(active);
+}
+
+export interface PushStatus {
+  notifications: boolean;
+  fullScreenCalls: boolean;
+  batteryUnrestricted: boolean;
+  token: boolean;
+  lastPushAt: number;
+  lastPushType: string;
+}
+
+export function nativePushStatus(): PushStatus | null {
+  try {
+    const raw = bridge()?.pushStatus?.();
+    return raw ? (JSON.parse(raw) as PushStatus) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Android WebView has no getDisplayMedia, so build one from native frames. */

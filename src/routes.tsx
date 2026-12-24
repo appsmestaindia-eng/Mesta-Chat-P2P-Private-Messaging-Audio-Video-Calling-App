@@ -1,3 +1,4 @@
+import { isNativeApp } from '@/lib/platform';
 import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
@@ -55,7 +56,12 @@ export interface RouteConfig {
 
 /** Rendered at the root, outside any authenticated shell. */
 export const publicRoutes: RouteConfig[] = [
-  { name: 'Landing', path: '/', element: <LandingPage />, public: true },
+  {
+    name: 'Landing',
+    path: '/',
+    element: isNativeApp() ? <Navigate to="/app" replace /> : <LandingPage />,
+    public: true,
+  },
   { name: 'Login', path: '/login', element: <LoginPage />, public: true },
   { name: 'Register', path: '/register', element: <RegisterPage />, public: true },
   { name: 'Invite', path: '/invite/:code', element: <InviteLandingPage />, public: true },

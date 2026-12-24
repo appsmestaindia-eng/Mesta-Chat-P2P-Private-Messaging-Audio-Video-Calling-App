@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { isNativeApp } from '@/lib/platform';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
@@ -659,6 +661,11 @@ export default function NotificationSettingsPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl">
+      {isNativeApp() ? (
+        <Link to="/app/diagnostics" className="block px-4 pt-4 text-sm font-medium underline md:px-6">
+          Check push status on this phone
+        </Link>
+      ) : null}
       <div className="border-b border-border px-4 pb-5 pt-6 md:px-6">
         <p className="ed-meta">Delivery desk</p>
         <h1 className="mt-1 font-serif text-3xl font-bold tracking-tight md:text-4xl">

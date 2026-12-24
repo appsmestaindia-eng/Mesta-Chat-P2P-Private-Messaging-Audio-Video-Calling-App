@@ -1,3 +1,4 @@
+import { holdSecureScreen } from '@/lib/mestaSecure';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
@@ -16,6 +17,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * exactly like the one opened from a chat.
  */
 export default function UserProfilePage() {
+  useEffect(() => holdSecureScreen(), []);
   const { userIdOrUsername = '' } = useParams();
   const navigate = useNavigate();
   const [userId, setUserId] = useState<string | null>(null);

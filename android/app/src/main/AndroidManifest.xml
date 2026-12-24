@@ -15,11 +15,33 @@
             android:label="@string/title_activity_main"
             android:theme="@style/AppTheme.NoActionBarLaunch"
             android:launchMode="singleTask"
-            android:exported="true">
+            android:exported="true"
+            android:supportsPictureInPicture="true">
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- "Mesta Chat" in other apps' share sheets -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+
+            <!-- chat.mesta.in links open in the app -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/app" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/chat/" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/invite/" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/auth/confirm" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/verify" />
             </intent-filter>
 
         </activity>
