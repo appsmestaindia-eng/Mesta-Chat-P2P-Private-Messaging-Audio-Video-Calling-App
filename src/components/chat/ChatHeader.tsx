@@ -729,16 +729,29 @@ export function ChatHeader({
       </div>
 
       {/* Members */}
-      <Dialog open={membersOpen} onOpenChange={setMembersOpen}>
-        <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="font-serif">Members</DialogTitle>
+      <Dialog
+        open={membersOpen}
+        onOpenChange={(open) => {
+          setMembersOpen(open);
+          // Re-read on open so the count is what the database holds now, not
+          // what it held when the chat was first opened.
+          if (open) onMembersChanged();
+        }}
+      >
+        <DialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md">
+          <DialogHeader className="shrink-0">
+            <DialogTitle className="flex items-center gap-2 font-serif">
+              Members
+              <Badge variant="secondary" className="text-[11px] font-medium">
+                {members.length}
+              </Badge>
+            </DialogTitle>
             <DialogDescription>
               {members.length} {members.length === 1 ? 'person has' : 'people have'} access to this
               conversation.
             </DialogDescription>
           </DialogHeader>
-          <ul className="divide-y divide-border">
+          <ul className="min-h-0 flex-1 divide-y divide-border overflow-y-auto">
             {members.map((member) => {
               const profile = member.profile as ChatProfile | null;
               const name = profile?.display_name || profile?.username || 'Member';
