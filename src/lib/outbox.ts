@@ -23,7 +23,7 @@ export interface OutboxItem {
   msg_type: string;
   media_path: string | null;
   media_meta: Json | null;
-  reply_to_id: string | null;
+  reply_to_id: string | null; preview_text?: string | null;
   created_at: string;
   attempts: number;
   next_attempt_at: number;
