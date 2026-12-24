@@ -61,3 +61,88 @@ entrypoint = "./functions/resend-webhook/index.ts"
 enabled = true
 verify_jwt = true
 entrypoint = "./functions/send-email/index.ts"
+
+# The functions below are declared so `supabase functions deploy` reproduces the
+# JWT setting each one already runs with in production. A function with no block
+# here is deployed with verification on, which breaks the ones called by cron, by
+# database triggers, or by another service that carries no user token.
+
+[functions.apply-calls]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/apply-calls/index.ts"
+
+[functions.apply-movements]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/apply-movements/index.ts"
+
+[functions.apply-schema]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/apply-schema/index.ts"
+
+[functions.apply-stickers]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/apply-stickers/index.ts"
+
+[functions.auth-login]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/auth-login/index.ts"
+
+[functions.fcm-admin]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/fcm-admin/index.ts"
+
+[functions.fcm-register]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/fcm-register/index.ts"
+
+[functions.link-preview]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/link-preview/index.ts"
+
+[functions.peek-open]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/peek-open/index.ts"
+
+[functions.peek-purge]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/peek-purge/index.ts"
+
+[functions.privacy-tools]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/privacy-tools/index.ts"
+
+[functions.push-register]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/push-register/index.ts"
+
+[functions.push-send]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/push-send/index.ts"
+
+[functions.scheduled-dispatch]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/scheduled-dispatch/index.ts"
+
+[functions.turn-credentials]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/turn-credentials/index.ts"
+
+[functions.webtoapp-send]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/webtoapp-send/index.ts"

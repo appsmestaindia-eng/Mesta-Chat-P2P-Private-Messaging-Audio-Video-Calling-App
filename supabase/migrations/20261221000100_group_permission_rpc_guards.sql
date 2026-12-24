@@ -5,39 +5,11 @@
 -- `start_group_call` or `add_group_members` directly over PostgREST and the
 -- `who_can_*` columns would never be consulted. These guards close that hole.
 
-create or replace function public.add_group_members(p_conversation_id uuid, p_user_ids uuid[])
-returns void
-language plpgsql
-security definer
-set search_path to 'public'
-as $function$
-declare
-  v_member uuid;
-  v_max integer;
-begin
-  if not public.is_conversation_member(p_conversation_id, auth.uid()) then
-    raise exception 'not a member of this conversation';
-  end if;
-
-  if not public.can_add_members(p_conversation_id, auth.uid()) then
-    raise exception 'Only group admins can add members to this group.';
-  end if;
-
-  select coalesce((select (value)::text::int from public.platform_settings where key = 'max_group_members'), 256)
-  into v_max;
-
-  if (select count(*) from public.conversation_members where conversation_id = p_conversation_id)
-     + coalesce(array_length(p_user_ids, 1), 0) > v_max then
-    raise exception 'group member limit reached';
-  end if;
-
-  foreach v_member in array coalesce(p_user_ids, array[]::uuid[]) loop
-    insert into public.conversation_members (conversation_id, user_id, role)
-    values (p_conversation_id, v_member, 'member')
-    on conflict do nothing;
-  end loop;
-end;
-$function$;
+-- add_group_members is not defined here. A later migration
+-- (20270112000000_add_group_members_returns_count) replaces it with a version
+-- that returns the inserted count and carries the same can_add_members guard.
+-- Redefining it here as `returns void` fails against a database that already
+-- has the newer signature, so this file only owns start_group_call.
 
 create or replace function public.start_group_call(p_conversation_id uuid, p_call_type call_type)
 returns public.group_calls

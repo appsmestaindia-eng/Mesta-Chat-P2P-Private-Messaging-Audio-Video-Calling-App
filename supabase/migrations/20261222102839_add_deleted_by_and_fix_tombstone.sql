@@ -1,0 +1,16 @@
+-- Applied directly to the production database on 2026-12-22, before this file
+-- existed in the repository. The version is already recorded in
+-- supabase_migrations.schema_migrations, so `supabase db push` skips it.
+--
+-- This file exists so local and remote migration history agree. Without it the
+-- CLI refuses to push at all, reporting that the remote history contains
+-- versions missing from the local directory.
+--
+-- What it changed, verified live: public.messages gained a deleted_by column,
+-- and the tombstone RPCs were updated to record who deleted a message.
+--
+-- It is intentionally a no-op. Re-running the original statements is not
+-- possible here because the CLI stores them truncated, and guessing at a
+-- security-definer function body is worse than leaving it alone. A local
+-- `db reset` therefore rebuilds the schema without this fix; take a schema dump
+-- from production if you ever need a faithful local rebuild.

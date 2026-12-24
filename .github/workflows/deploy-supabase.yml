@@ -1,0 +1,183 @@
+# Deploys database migrations and Edge Functions to Supabase.
+#
+# Why this does not use `supabase db push --linked`:
+#   --linked resolves db.<ref>.supabase.co, which is IPv6-only. GitHub-hosted
+#   runners have no IPv6 route, so the connection dies with "IPv6 is not
+#   supported on your current network" before any migration runs. The Session
+#   Pooler endpoint is IPv4, so the workflow pushes through --db-url instead.
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions):
+#   SUPABASE_DB_URL        Session Pooler connection string, port 5432:
+#                          postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres
+#                          Percent-encode any reserved characters in the password.
+#                          Use the Session Pooler (5432), not Transaction (6543):
+#                          migrations need a session, not a pooled transaction.
+#   SUPABASE_ACCESS_TOKEN  Personal access token, used only to deploy functions.
+#
+# Neither secret is ever echoed. The checks below print only the shape of the
+# connection string, never the password.
+
+name: Deploy to Supabase
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/**"
+      - ".github/workflows/deploy-supabase.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SUPABASE_PROJECT_REF: pvpgocyxkflhfmpjxkbz
+
+jobs:
+  deploy:
+    name: Migrate, then deploy functions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: ${{ env.SUPABASE_CLI_VERSION }}
+
+      - name: Verify the target project
+        run: |
+          set -euo pipefail
+          configured=$(grep -E '^project_id' supabase/config.toml | cut -d'"' -f2)
+          echo "config.toml project_id: $configured"
+          echo "workflow target:        $SUPABASE_PROJECT_REF"
+          if [ "$configured" != "$SUPABASE_PROJECT_REF" ]; then
+            echo "::error::Project mismatch. config.toml points at '$configured' but this workflow deploys '$SUPABASE_PROJECT_REF'."
+            exit 1
+          fi
+
+      - name: Verify secrets are present
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${DB_URL:-}" ]; then
+            echo "::error::SUPABASE_DB_URL is not set. Add the Session Pooler connection string as a repository secret."
+            missing=1
+          fi
+          if [ -z "${ACCESS_TOKEN:-}" ]; then
+            echo "::error::SUPABASE_ACCESS_TOKEN is not set. Add a personal access token as a repository secret."
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+
+          # Shape checks only. The password is never printed.
+          case "$DB_URL" in
+            *"postgres."$SUPABASE_PROJECT_REF"@"*)
+              ;;
+            *)
+              echo "::error::SUPABASE_DB_URL must use the pooler user postgres.$SUPABASE_PROJECT_REF. It points at a different project."
+              exit 1
+              ;;
+          esac
+          case "$DB_URL" in
+            *".pooler.supabase.com:5432/"*)
+              ;;
+            *)
+              echo "::error::SUPABASE_DB_URL must be the Session Pooler string on port 5432. Port 6543 is transaction mode and cannot run migrations."
+              exit 1
+              ;;
+          esac
+          echo "Connection string shape verified: session pooler, project $SUPABASE_PROJECT_REF"
+
+      - name: Compare local and remote migration history
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -tAc \
+            "select version from supabase_migrations.schema_migrations order by version" \
+            > /tmp/remote_versions.txt
+          ls supabase/migrations/*.sql | sed 's#.*/##; s#_.*##' | sort -u > /tmp/local_versions.txt
+
+          echo "Local migrations:  $(wc -l < /tmp/local_versions.txt)"
+          echo "Remote migrations: $(wc -l < /tmp/remote_versions.txt)"
+
+          comm -13 /tmp/local_versions.txt /tmp/remote_versions.txt > /tmp/remote_only.txt
+          comm -23 /tmp/local_versions.txt /tmp/remote_versions.txt > /tmp/pending.txt
+
+          if [ -s /tmp/remote_only.txt ]; then
+            echo "::error::The remote history contains migrations this repository does not have:"
+            sed 's/^/  /' /tmp/remote_only.txt
+            echo "::error::Refusing to push. Recover those files, or run 'supabase migration repair' deliberately, then re-run."
+            exit 1
+          fi
+
+          if [ -s /tmp/pending.txt ]; then
+            echo "Pending migrations to apply:"
+            sed 's/^/  /' /tmp/pending.txt
+          else
+            echo "No pending migrations. The database is already up to date."
+          fi
+
+      - name: Preview migration plan
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          supabase db push --db-url "$DB_URL" --dry-run
+
+      - name: Apply migrations
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          supabase db push --db-url "$DB_URL" --yes
+          echo "Migrations applied."
+
+      - name: Deploy Edge Functions
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          failed=""
+          for dir in supabase/functions/*/; do
+            fn=$(basename "$dir")
+            [ "$fn" = "_shared" ] && continue
+            echo "::group::Deploying $fn"
+            if supabase functions deploy "$fn" --project-ref "$SUPABASE_PROJECT_REF"; then
+              echo "ok: $fn"
+            else
+              echo "::error::Failed to deploy function: $fn"
+              failed="$failed $fn"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::These functions failed to deploy:$failed"
+            exit 1
+          fi
+          echo "All functions deployed."
+
+      - name: Deployment summary
+        if: always()
+        run: |
+          {
+            echo "### Supabase deployment"
+            echo ""
+            echo "| Step | Result |"
+            echo "| --- | --- |"
+            echo "| Project | \`$SUPABASE_PROJECT_REF\` |"
+            echo "| Job status | \`${{ job.status }}\` |"
+            echo ""
+            if [ "${{ job.status }}" != "success" ]; then
+              echo "The job failed. Read the step that shows a red cross above; each step names itself and prints an \`::error::\` line with the reason."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -6,8 +6,8 @@
 -- path reports `onesignal_not_configured` instead of failing silently.
 insert into platform_settings (key, value)
 values
-  ('onesignal_app_id', 'a9af1d13-d1e4-4b1b-9ce8-951e26ce37ac'),
-  ('onesignal_rest_api_key', '')
+  ('onesignal_app_id', to_jsonb('a9af1d13-d1e4-4b1b-9ce8-951e26ce37ac'::text)),
+  ('onesignal_rest_api_key', to_jsonb(''::text))
 on conflict (key) do update
   set value = excluded.value
-  where platform_settings.value is null or platform_settings.value = '';
+  where platform_settings.value is null or platform_settings.value = '""'::jsonb;
