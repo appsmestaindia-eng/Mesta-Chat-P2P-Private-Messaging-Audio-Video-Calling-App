@@ -33,6 +33,7 @@ import {
 import type { Call, CallType } from '@/types/types';
 import { useAuth } from './AuthContext';
 import { DEFAULT_ICE, loadIceServers } from '@/lib/iceServers';
+import { SCREEN_SHARE_CONSTRAINTS } from '@/lib/screenShare';
 
 export type CallPhase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active' | 'ended';
 
@@ -691,10 +692,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const display = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
+      const display = await navigator.mediaDevices.getDisplayMedia(SCREEN_SHARE_CONSTRAINTS);
       const track = display.getVideoTracks()[0];
       if (!track) return;
       screenTrackRef.current = track;

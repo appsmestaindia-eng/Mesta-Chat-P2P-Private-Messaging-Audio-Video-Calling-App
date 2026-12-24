@@ -355,9 +355,13 @@ Deno.serve(async (req) => {
       .eq('conversation_id', msg.conversation_id);
     const vaulted = new Set((vaultRows ?? []).map((r) => r.user_id));
 
-    recipients = (members ?? [])
-      .map((m) => m.user_id)
-      .filter((id) => !vaulted.has(id));
+    // Deduplicated: a duplicated membership row must never produce a second
+    // alert for the same person.
+    recipients = [
+      ...new Set(
+        (members ?? []).map((m) => m.user_id).filter((id) => !vaulted.has(id)),
+      ),
+    ];
 
     if (recipients.length === 0) {
       return json({ ok: true, skipped: 'secret-chat' });
