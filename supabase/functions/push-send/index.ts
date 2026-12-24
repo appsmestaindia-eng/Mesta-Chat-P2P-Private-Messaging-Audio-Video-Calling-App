@@ -102,7 +102,8 @@ function describeMessage(msgType: string, meta: MediaMeta | null): { pref: PrefC
     if (mime.startsWith('audio/')) return { pref: 'messages', phrase: 'sent you an audio file' };
     return { pref: 'messages', phrase: 'sent you a document' };
   }
-  if (meta?.kind === 'location') return { pref: 'messages', phrase: 'sent you a location' };
+  if (msgType === 'location' || meta?.kind === 'location')
+    return { pref: 'messages', phrase: 'shared their live location' };
   return { pref: 'messages', phrase: 'sent you a message' };
 }
 
@@ -118,7 +119,7 @@ function mediaPreviewPhrase(msgType: string, meta: MediaMeta | null): string {
     if (mime.startsWith('audio/')) return '🎤 Audio';
     return '📎 File';
   }
-  if (meta?.kind === 'location') return '📍 Location';
+  if (msgType === 'location' || meta?.kind === 'location') return '📍 Live location';
   return 'New message';
 }
 
@@ -130,7 +131,7 @@ function mediaTypeOf(msgType: string, meta: MediaMeta | null): string {
     const mime = String(meta?.mime ?? '');
     return mime.startsWith('audio/') ? 'audio' : 'file';
   }
-  if (meta?.kind === 'location') return 'location';
+  if (msgType === 'location' || meta?.kind === 'location') return 'location';
   return 'text';
 }
 
