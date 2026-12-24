@@ -1,3 +1,4 @@
+import { useAndroidCallWindow } from '@/hooks/useAndroidCallWindow';
 import {
   AlertCircle,
   Loader2,
@@ -76,7 +77,8 @@ export function CallOverlay() {
   useEffect(() => {
     if (onCallScreen) setManualMinimized(false);
   }, [onCallScreen]);
-  const minimized = manualMinimized || shouldAutoFloat(phase, onCallScreen);
+  const inSmallWindow = useAndroidCallWindow(phase === 'active' || phase === 'connecting' || phase === 'outgoing');
+  const minimized = !inSmallWindow && (manualMinimized || shouldAutoFloat(phase, onCallScreen));
 
 
   const callId = call?.id;

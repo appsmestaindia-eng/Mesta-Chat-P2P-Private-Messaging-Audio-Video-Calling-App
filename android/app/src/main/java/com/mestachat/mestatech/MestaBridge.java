@@ -1,0 +1,190 @@
+package com.mestachat.mestatech;
+
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.webkit.JavascriptInterface;
+import android.os.Build;
+import android.os.PowerManager;
+import com.google.firebase.messaging.FirebaseMessaging;
+import java.util.UUID;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** The `window.MestaNative` object used by src/lib/fcm.ts and src/lib/androidApp.ts. */
+public class MestaBridge {
+
+    static final String PREFS = "mesta_native";
+    private final Context context;
+
+    MestaBridge(Context context) {
+        this.context = context;
+    }
+
+    static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    @JavascriptInterface
+    public String getFcmToken() {
+        String token = prefs(context).getString("token", null);
+        if (token == null) {
+            FirebaseMessaging.getInstance().getToken().addOnSuccessListener(value -> {
+                prefs(context).edit().putString("token", value).apply();
+                MainActivity.emit("mesta:native-ready");
+            });
+        }
+        return token;
+    }
+
+    @JavascriptInterface
+    public boolean deleteFcmToken() {
+        prefs(context).edit().remove("token").apply();
+        FirebaseMessaging.getInstance().deleteToken();
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean requestNotificationPermission() {
+        boolean granted = MainActivity.hasNotificationPermission(context);
+        if (!granted) MainActivity.requestNotificationPermission();
+        return granted;
+    }
+
+    @JavascriptInterface
+    public String getDeviceId() {
+        String id = prefs(context).getString("device_id", null);
+        if (id == null) {
+            id = UUID.randomUUID().toString();
+            prefs(context).edit().putString("device_id", id).apply();
+        }
+        return id;
+    }
+
+    @JavascriptInterface
+    public String getAppId() {
+        return context.getPackageName();
+    }
+
+    @JavascriptInterface
+    public String getAppVersion() {
+        return "1.0";
+    }
+
+    /** Adds an action for the page. Several replies can wait at once. */
+    static synchronized void queueAction(Context context, String kind, String payload) {
+        String key = "queue_" + kind;
+        JSONArray queue = queue(context, key);
+        queue.put(payload);
+        prefs(context).edit().putString(key, queue.toString()).apply();
+    }
+
+    private static JSONArray queue(Context context, String key) {
+        try {
+            return new JSONArray(prefs(context).getString(key, "[]"));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    /** Returns and removes the oldest waiting action of this kind, or null. */
+    @JavascriptInterface
+    public String takeAction(String kind) {
+        synchronized (MestaBridge.class) {
+            String key = "queue_" + kind;
+            JSONArray queue = queue(context, key);
+            if (queue.length() == 0) return null;
+            String value = queue.optString(0, null);
+            queue.remove(0);
+            prefs(context).edit().putString(key, queue.toString()).apply();
+            return value;
+        }
+    }
+
+    @JavascriptInterface
+    public void replyResult(String chatId, String text, boolean sent) {
+        MainActivity.replyFinished(context, chatId, text, sent);
+    }
+
+    /** A decline has been stored on the server. */
+    @JavascriptInterface
+    public void actionDone() {
+        MainActivity.finishBackgroundAction();
+    }
+
+    /** Keeps this phone quiet for a muted chat even before the server knows. */
+    @JavascriptInterface
+    public void setMutedChat(String chatId, double until) {
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (until > System.currentTimeMillis()) editor.putLong("mute:" + chatId, (long) until);
+        else editor.remove("mute:" + chatId);
+        editor.apply();
+        if (until > System.currentTimeMillis()) ChatNotifications.clear(context, chatId);
+    }
+
+    static boolean isMuted(Context context, String chatId) {
+        return prefs(context).getLong("mute:" + chatId, 0) > System.currentTimeMillis();
+    }
+
+    @JavascriptInterface
+    public String takeShare() {
+        String value = prefs(context).getString("share", null);
+        if (value != null) prefs(context).edit().remove("share").apply();
+        return value;
+    }
+
+    @JavascriptInterface
+    public String readShare(int index, int offset) {
+        return IncomingShare.read(context, index, offset);
+    }
+
+    @JavascriptInterface
+    public void clearShare() {
+        IncomingShare.clear(context);
+    }
+
+    @JavascriptInterface
+    public void setCallActive(boolean active) {
+        MainActivity.setCallActive(active);
+    }
+
+    /** For the diagnostics screen: why a push might not be showing. */
+    @JavascriptInterface
+    public String pushStatus() {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        boolean fullScreen = Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            || manager.canUseFullScreenIntent();
+        boolean unrestricted = context.getSystemService(PowerManager.class)
+            .isIgnoringBatteryOptimizations(context.getPackageName());
+        try {
+            return new JSONObject()
+                .put("notifications", manager.areNotificationsEnabled())
+                .put("fullScreenCalls", fullScreen)
+                .put("batteryUnrestricted", unrestricted)
+                .put("token", prefs(context).getString("token", null) != null)
+                .put("lastPushAt", prefs(context).getLong("last_push_at", 0))
+                .put("lastPushType", prefs(context).getString("last_push_type", ""))
+                .toString();
+        } catch (JSONException e) {
+            return "{}";
+        }
+    }
+
+    @JavascriptInterface
+    public void setOpenChat(String chatId) {
+        MainActivity.setOpenChat(chatId);
+        if (chatId != null && !chatId.isEmpty()) ChatNotifications.clear(context, chatId);
+    }
+
+    @JavascriptInterface
+    public void startScreenShare() {
+        MainActivity.requestScreenCapture();
+    }
+
+    @JavascriptInterface
+    public void stopScreenShare() {
+        context.stopService(new Intent(context, ScreenCaptureService.class));
+    }
+}

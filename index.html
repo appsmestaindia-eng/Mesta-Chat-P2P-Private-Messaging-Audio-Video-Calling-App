@@ -174,7 +174,13 @@
     </script>
     <script type="module" src="/src/main.tsx"></script>
     <script>
-      if ('serviceWorker' in navigator) {
+      var nativeShell = window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform();
+      if (nativeShell && 'serviceWorker' in navigator) {
+        // The APK already holds every file; an old worker would fetch the website instead.
+        navigator.serviceWorker.getRegistrations().then(function (list) {
+          list.forEach(function (worker) { worker.unregister(); });
+        });
+      } else if ('serviceWorker' in navigator) {
         window.addEventListener('load', function () {
           navigator.serviceWorker.register('/sw.js').catch(function () {
             /* offline shell is a progressive enhancement */

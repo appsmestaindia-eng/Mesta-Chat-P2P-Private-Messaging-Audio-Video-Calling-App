@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "557318309703",
+    "project_id": "mesta-chat-a0225",
+    "storage_bucket": "mesta-chat-a0225.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:557318309703:android:4d1a8fbdaec028326aee62",
+        "android_client_info": {
+          "package_name": "com.mestachat.mestatech"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAF4kkmqf-MGeezo98_BPtayO3TPl6zCOw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

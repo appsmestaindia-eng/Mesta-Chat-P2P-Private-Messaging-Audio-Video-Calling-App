@@ -1,0 +1,281 @@
+package com.mestachat.mestatech;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.app.PictureInPictureParams;
+import android.content.res.Configuration;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionConfig;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.Rational;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.ContextCompat;
+import com.getcapacitor.BridgeActivity;
+import java.util.HashMap;
+import java.util.Map;
+
+public class MainActivity extends BridgeActivity {
+
+    private static volatile MainActivity instance;
+    private static volatile boolean foreground;
+    private static volatile String openChat = "";
+    private static volatile boolean returnToBack;
+    private static volatile boolean callActive;
+    private boolean choosingScreen;
+    /** Screenshot holds from the page: secret chats and profile views. */
+    public static class SecureBridge {
+        @JavascriptInterface
+        public void set(boolean on) {
+            MainActivity activity = instance;
+            if (activity == null) return;
+            activity.runOnUiThread(() -> {
+                if (on) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            });
+        }
+    }
+    private static final Handler HANDLER = new Handler(Looper.getMainLooper());
+    private static final Map<String, Runnable> PENDING_REPLIES = new HashMap<>();
+    private ActivityResultLauncher<Intent> captureLauncher;
+
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        captureLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+                    emit("mesta:screen-denied");
+                    return;
+                }
+                Intent service = new Intent(this, ScreenCaptureService.class)
+                    .putExtra(ScreenCaptureService.EXTRA_CODE, result.getResultCode())
+                    .putExtra(ScreenCaptureService.EXTRA_DATA, result.getData());
+                ContextCompat.startForegroundService(this, service);
+            });
+        super.onCreate(savedInstanceState);
+        instance = this;
+        NotificationChannels.create(this);
+
+        // An interface is only visible to pages loaded after it is added.
+        WebView webView = getBridge().getWebView();
+        webView.addJavascriptInterface(new MestaBridge(getApplicationContext()), "MestaNative");
+        webView.addJavascriptInterface(new SecureBridge(), "MestaSecure");
+        webView.loadUrl(getBridge().getLocalUrl());
+        if (savedInstanceState == null) handleIncoming(getIntent());
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(this)) {
+            requestNotificationPermission();
+        } else {
+            askForFullScreenCalls();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == 7001) {
+            // The first token registration stopped at the permission prompt.
+            emit("mesta:native-ready");
+            askForFullScreenCalls();
+        }
+    }
+
+    /** Android 14 can withhold the full-screen ringing view until the user allows it. */
+    private void askForFullScreenCalls() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return;
+        if (getSystemService(NotificationManager.class).canUseFullScreenIntent()) return;
+        if (MestaBridge.prefs(this).getBoolean("asked_full_screen", false)) return;
+        MestaBridge.prefs(this).edit().putBoolean("asked_full_screen", true).apply();
+        new AlertDialog.Builder(this)
+            .setTitle("Show incoming calls")
+            .setMessage("Allow full-screen notifications so calls can ring on your lock screen.")
+            .setPositiveButton("Allow", (dialog, which) -> startActivity(new Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:" + getPackageName()))))
+            .setNegativeButton("Not now", null)
+            .show();
+    }
+
+    static boolean hasPage() {
+        return instance != null;
+    }
+
+    static String openChat() {
+        return openChat;
+    }
+
+    static void setOpenChat(String chatId) {
+        openChat = chatId == null ? "" : chatId;
+    }
+
+    static void setCallActive(boolean active) {
+        callActive = active;
+        MainActivity activity = instance;
+        if (activity != null) activity.runOnUiThread(activity::updateAutoPip);
+    }
+
+    private PictureInPictureParams pipParams() {
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+            .setAspectRatio(new Rational(9, 16));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(callActive && !choosingScreen);
+        }
+        return builder.build();
+    }
+
+    private void updateAutoPip() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams());
+    }
+
+    /** Leaving the app during a call keeps it on screen in a small window. */
+    @Override
+    public void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!callActive || choosingScreen || Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+            || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return;
+        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            enterPictureInPictureMode(pipParams());
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
+        super.onPictureInPictureModeChanged(inPip, config);
+        emit(inPip ? "mesta:pip" : "mesta:pip-exit");
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handleIncoming(intent);
+    }
+
+    /** A shared file or a chat.mesta.in link from another app. */
+    private void handleIncoming(Intent intent) {
+        if (intent == null || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (IncomingShare.matches(intent)) {
+            IncomingShare.save(getApplicationContext(), intent, () -> emit("mesta:native-share"));
+            return;
+        }
+        Uri link = intent.getData();
+        if (!Intent.ACTION_VIEW.equals(intent.getAction()) || link == null
+            || !"chat.mesta.in".equals(link.getHost()) || link.getEncodedPath() == null) return;
+        String url = link.getEncodedPath()
+            + (link.getEncodedQuery() == null ? "" : "?" + link.getEncodedQuery())
+            + (link.getEncodedFragment() == null ? "" : "#" + link.getEncodedFragment());
+        MestaBridge.queueAction(this, "open", ChatNotifications.json("url", url));
+        emit("mesta:native-action");
+    }
+
+    static void returnToBackAfterAction(boolean value) {
+        returnToBack = value;
+    }
+
+    static void finishBackgroundAction() {
+        if (!returnToBack) return;
+        returnToBack = false;
+        MainActivity activity = instance;
+        if (activity != null) activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+    }
+
+    /** If the page never reports back, say that the reply is still waiting. */
+    static void expectReply(Context context, String chatId) {
+        Runnable late = () -> ChatNotifications.replyPending(context, chatId);
+        Runnable previous = PENDING_REPLIES.put(chatId, late);
+        if (previous != null) HANDLER.removeCallbacks(previous);
+        HANDLER.postDelayed(late, 20_000);
+    }
+
+    static void replyFinished(Context context, String chatId, String text, boolean sent) {
+        HANDLER.post(() -> {
+            Runnable late = PENDING_REPLIES.remove(chatId);
+            if (late != null) HANDLER.removeCallbacks(late);
+            if (sent) ChatNotifications.addOwnReply(context, chatId, text);
+            else ChatNotifications.replyPending(context, chatId);
+            finishBackgroundAction();
+        });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        foreground = true;
+        if (choosingScreen) {
+            choosingScreen = false;
+            updateAutoPip();
+        }
+        MestaMessagingService.stopAllRinging(this);
+        emit("mesta:native-action");
+    }
+
+    @Override
+    public void onPause() {
+        foreground = false;
+        super.onPause();
+    }
+
+    @Override
+    public void onDestroy() {
+        instance = null;
+        stopService(new Intent(this, ScreenCaptureService.class));
+        super.onDestroy();
+    }
+
+    static boolean isForeground() {
+        return foreground;
+    }
+
+    /** Runs a script in the page, if the page is alive. */
+    static void evaluate(String script) {
+        MainActivity activity = instance;
+        if (activity == null || activity.getBridge() == null) return;
+        WebView webView = activity.getBridge().getWebView();
+        webView.post(() -> webView.evaluateJavascript(script, null));
+    }
+
+    static void emit(String event) {
+        evaluate("window.dispatchEvent(new CustomEvent('" + event + "'))");
+    }
+
+    static void requestScreenCapture() {
+        MainActivity activity = instance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            // The consent dialog must not push the call into a small window.
+            activity.choosingScreen = true;
+            activity.updateAutoPip();
+            MediaProjectionManager manager = activity.getSystemService(MediaProjectionManager.class);
+            // Whole screen only: Android 14+ would otherwise offer "A single app".
+            activity.captureLauncher.launch(Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                : manager.createScreenCaptureIntent());
+        });
+    }
+
+    static boolean hasNotificationPermission(android.content.Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true;
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static void requestNotificationPermission() {
+        MainActivity activity = instance;
+        if (activity == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+        activity.runOnUiThread(() ->
+            activity.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 7001));
+    }
+}

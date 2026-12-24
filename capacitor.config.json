@@ -1,0 +1,6 @@
+{
+  "appId": "com.mestachat.mestatech",
+  "appName": "Mesta Chat",
+  "webDir": "dist",
+  "server": { "hostname": "chat.mesta.in", "androidScheme": "https" }
+}

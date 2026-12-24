@@ -1,3 +1,4 @@
+import { holdSecureScreen } from '@/lib/mestaSecure';
 import { useEffect, useState } from 'react';
 import { Loader2, MessageSquare } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -39,6 +40,8 @@ interface Props {
  * header and went stale the moment the popup stayed open.
  */
 export function ProfilePopup({ userId, onOpenChange, onMessage }: Props) {
+  // Profile photos cannot be screenshotted while the profile is open.
+  useEffect(() => (userId ? holdSecureScreen() : undefined), [userId]);
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

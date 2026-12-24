@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { encryptMessage } from '@/lib/e2ee';
 import { sendMessage } from '@/services/api';
 import { supabase } from '@/db/supabase';
+import { onNativeAction, reportReply } from '@/lib/androidApp';
 
 /**
  * Receives inline replies typed into a notification and sends them.
@@ -102,6 +103,18 @@ function startRetry(): void {
   }, 3000);
 }
 
+/** A reply can start the app, before the keys have finished loading. */
+async function encryptWhenReady(conversationId: string, text: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await encryptMessage(conversationId, text);
+    } catch (error) {
+      if (attempt >= 6) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    }
+  }
+}
+
 export function useNotificationReply(): void {
   useEffect(() => {
     const handle = (event: MessageEvent) => {
@@ -131,12 +144,19 @@ export function useNotificationReply(): void {
     };
 
     navigator.serviceWorker?.addEventListener('message', handle);
+    // The Android app hands over the text typed into its notification.
+    const offNative = onNativeAction('reply', (payload) => {
+      void handle(
+        new MessageEvent('message', { data: { ...payload, type: 'mesta:notification-reply' } }),
+      );
+    });
     window.addEventListener('online', onOnline);
 
     // A reply that arrived while the page was still booting is drained here.
     void drain();
 
     return () => {
+      offNative();
       navigator.serviceWorker?.removeEventListener('message', handle);
       window.removeEventListener('online', onOnline);
       if (retryTimer) clearInterval(retryTimer);

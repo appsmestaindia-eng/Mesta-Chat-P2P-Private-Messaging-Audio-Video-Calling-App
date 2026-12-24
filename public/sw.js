@@ -12,23 +12,30 @@ const SHELL = [
   '/icons/icon-512.png',
 ];
 
+/** Stores a page together with the scripts and styles it needs to start offline. */
+async function cacheShell(response) {
+  const cache = await caches.open(CACHE);
+  const html = await response.clone().text();
+  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1]);
+  await Promise.all(
+    assets.map(async (asset) => {
+      if (!(await cache.match(asset))) await cache.add(asset);
+    }),
+  );
+  // Saved last: a cached page must never point at files that are not there.
+  await cache.put('/index.html', response);
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE)
-      // Cached one by one on purpose. `addAll` is atomic: a single missing file
-      // rejects the whole batch and leaves the shell cache empty, which is how
-      // the app ended up with nothing to serve offline. A partial shell is far
-      // better than none.
-      .then((cache) =>
-        Promise.all(
-          SHELL.map((url) =>
-            cache.add(url).catch(() => undefined),
-          ),
-        ),
-      )
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting()),
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await Promise.all(SHELL.map((path) => cache.add(path).catch(() => undefined)));
+      const page = await fetch('/index.html', { cache: 'no-store' });
+      if (page.ok) await cacheShell(page);
+    })()
+      .catch(() => undefined)
+      .then(() => self.skipWaiting()),
   );
 });
 
@@ -117,14 +124,28 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/rest/') || url.pathname.startsWith('/auth/')) return;
 
   if (request.mode === 'navigate') {
+    const network = fetch(request);
+    // Cloned before the page starts reading the body.
+    const copy = network.then((response) => response.clone());
     event.respondWith(
-      fetch(request).catch(() => caches.match('/index.html').then((hit) => hit || Response.error())),
+      network.catch(() => caches.match('/index.html', { ignoreVary: true }).then((hit) => hit || Response.error())),
+    );
+    // Follow each new deployment so the offline copy matches its assets.
+    event.waitUntil(
+      copy
+        .then((response) =>
+          response.ok && (response.headers.get('content-type') || '').includes('text/html')
+            ? cacheShell(response)
+            : undefined,
+        )
+        .catch(() => undefined),
     );
     return;
   }
 
   event.respondWith(
-    caches.match(request).then((hit) => {
+    // Vary is ignored: module scripts send an Origin header the precache did not.
+    caches.match(request, { ignoreVary: true }).then((hit) => {
       if (hit) return hit;
       return fetch(request)
         .then((response) => {
@@ -288,6 +309,9 @@ self.addEventListener('notificationclick', (event) => {
             callId: data.callId,
             conversationId: data.conversationId || null,
             category: data.category || null,
+            // Group and 1:1 call pushes both carry a conversationId; only the
+            // tag tells them apart.
+            isGroup: String(data.tag || '').startsWith('groupcall:'),
           });
         }
         if (windows.length) {
@@ -295,7 +319,14 @@ self.addEventListener('notificationclick', (event) => {
           if ('focus' in target) await target.focus();
           return undefined;
         }
-        return self.clients.openWindow('/app/calls');
+        // No page is alive to receive a message, so the choice travels in the URL.
+        const query = new URLSearchParams({
+          callAction: action,
+          callId: data.callId || '',
+          conversationId: data.conversationId || '',
+          isGroup: String(String(data.tag || '').startsWith('groupcall:')),
+        });
+        return self.clients.openWindow(`/app/calls?${query}`);
       }
 
       const target = data.url || '/app';

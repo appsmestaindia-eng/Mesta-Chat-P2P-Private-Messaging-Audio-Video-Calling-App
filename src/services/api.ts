@@ -1,4 +1,5 @@
 import { supabase } from '@/db/supabase';
+import { setNativeMute } from '@/lib/androidApp';
 import { getCachedProfiles, putProfiles } from '@/lib/profileCache';
 import { notifyNewMessage } from '@/lib/push';
 import { playOutgoingMessage } from '@/lib/sounds';
@@ -1901,6 +1902,7 @@ export async function setConversationMute(
     .eq('conversation_id', conversationId)
     .eq('user_id', userId);
   if (error) throw new Error(error.message);
+  setNativeMute(conversationId, until);
 }
 
 export async function fetchConversationMute(

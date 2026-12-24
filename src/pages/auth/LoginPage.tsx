@@ -1,3 +1,4 @@
+import { SessionLoader } from '@/components/common/SessionLoader';
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AtSign, Eye, EyeOff, Loader2, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
@@ -31,12 +32,7 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
 
   if (loading) {
-    return (
-      <div className="grid min-h-screen place-items-center bg-background">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
-        <span className="sr-only">Loading your session</span>
-      </div>
-    );
+    return <SessionLoader />;
   }
 
   if (user) return <Navigate to={from} replace />;

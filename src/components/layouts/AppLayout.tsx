@@ -1,3 +1,4 @@
+import { setNativeMute } from '@/lib/androidApp';
 import {
   Bell,
   CircleDot,
@@ -36,6 +37,7 @@ import { useAlertSound } from '@/hooks/useAlertSound';
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications';
 import { useUnseenMovements } from '@/hooks/useUnseenMovements';
 import { avatarCacheVersion, subscribeAvatarCache } from '@/lib/avatarCache';
+import { supabase } from '@/db/supabase';
 import { startDeliveryAck } from '@/lib/deliveryAck';
 import { startLastSeen, stopLastSeen } from '@/lib/lastSeen';
 import { syncPushSubscription } from '@/lib/push';
@@ -186,6 +188,20 @@ export function AppLayout() {
   // A no-op in a browser, where there is no bridge.
   useEffect(() => {
     if (!profile?.id) return;
+    // Quiet hours are checked on the server against this phone's own clock.
+    void supabase
+      .from('notification_preferences')
+      .update({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } as never)
+      .eq('user_id', profile.id)
+      .then();
+    // Mutes chosen earlier or on another device apply on this phone too.
+    void supabase
+      .from('conversation_members')
+      .select('conversation_id, muted_until')
+      .eq('user_id', profile.id)
+      .then(({ data }) => {
+        for (const row of data ?? []) setNativeMute(row.conversation_id, row.muted_until);
+      });
     return startFcmTokenSync();
   }, [profile?.id]);
 
