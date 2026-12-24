@@ -239,7 +239,7 @@ export function MessageComposer({
       msg_type: 'text', preview_text: body.slice(0, 200),
       media_path: null,
       media_meta: null,
-      reply_to_id: replyId, preview_text: body.slice(0, 200),
+      reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
       created_at: new Date().toISOString(),
       expires_at: null,
       deleted_for_everyone: false,
@@ -259,7 +259,7 @@ export function MessageComposer({
         ciphertext: encrypted.ciphertext,
         iv: encrypted.iv,
         msg_type: 'text', preview_text: body.slice(0, 200),
-        reply_to_id: replyId, preview_text: body.slice(0, 200),
+        reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
         preview_text: body,
       });
       onSent(row, tempId);
@@ -276,7 +276,7 @@ export function MessageComposer({
           msg_type: 'text', preview_text: body.slice(0, 200),
           media_path: null,
           media_meta: null,
-          reply_to_id: replyId, preview_text: body.slice(0, 200),
+          reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
           created_at: new Date().toISOString(),
         }).catch(() => undefined);
         toast.message('Message queued — it will send when you are back online.');
@@ -624,7 +624,7 @@ export function MessageComposer({
       msg_type: 'location',
       media_path: null,
       media_meta: null,
-      reply_to_id: replyId, preview_text: body.slice(0, 200),
+      reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
       created_at: new Date().toISOString(),
       expires_at: null,
       deleted_for_everyone: false,
@@ -640,7 +640,7 @@ export function MessageComposer({
         ciphertext,
         iv,
         msg_type: 'location',
-        reply_to_id: replyId, preview_text: body.slice(0, 200),
+        reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
         preview_text: 'Location',
       });
       onSent(row, tempId);
