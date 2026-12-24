@@ -99,7 +99,7 @@ interface ChatHeaderProps {
   conversation: Conversation;
   members: MemberRow[];
   currentUserId: string;
-  onMembersChanged: () => void;
+  onMembersChanged: (addedIds?: string[]) => void;
   onKeyRotated: () => void;
   onDisappearingChanged: (seconds: number) => void;
   mutedUntil: string | null;
@@ -301,7 +301,8 @@ export function ChatHeader({
     if (!selected.length) return;
     setAdding(true);
     try {
-      const added = await addGroupMembers(conversation.id, selected);
+      const requested = selected;
+      const added = await addGroupMembers(conversation.id, requested);
       // Nothing was inserted (everyone selected was already a member). Say so
       // instead of claiming a success that did not happen.
       if (added === 0) {
@@ -320,7 +321,9 @@ export function ChatHeader({
       setSearch('');
       setResults([]);
       setAddOpen(false);
-      onMembersChanged();
+      // The ids go up first so the header count moves now; the full list
+      // reloads behind it.
+      onMembersChanged(requested);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Members could not be added.');
     } finally {
@@ -782,7 +785,7 @@ export function ChatHeader({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="font-serif">Add members</DialogTitle>
             <DialogDescription>

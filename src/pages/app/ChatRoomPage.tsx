@@ -1931,7 +1931,30 @@ export default function ChatRoomPage() {
         conversation={conversation}
         members={members}
         currentUserId={user?.id ?? ''}
-        onMembersChanged={() => void refreshMembers()}
+        onMembersChanged={(addedIds) => {
+          // Count first, list second: the header must not wait on a full
+          // member reload. Ids already present are ignored, so a skipped
+          // duplicate can never inflate the count.
+          if (addedIds?.length) {
+            setMembers((prev) => {
+              const known = new Set(prev.map((row) => row.user_id));
+              const extra = addedIds
+                .filter((id) => !known.has(id))
+                .map((id) => {
+                  const now = new Date().toISOString();
+                  return {
+                    user_id: id,
+                    role: 'member',
+                    last_read_at: now,
+                    joined_at: now,
+                    profile: null,
+                  } satisfies MemberRow;
+                });
+              return extra.length ? [...prev, ...extra] : prev;
+            });
+          }
+          void refreshMembers();
+        }}
         onKeyRotated={() => setKeyAvailable(true)}
         onDisappearingChanged={(seconds) =>
           setConversation((prev) => {
