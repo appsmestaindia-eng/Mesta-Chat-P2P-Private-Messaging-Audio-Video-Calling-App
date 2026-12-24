@@ -41,6 +41,7 @@ import { InAppCamera } from './InAppCamera';
 import { encryptLocation, type LocationPayload } from '@/lib/location';
 import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
 import { uploadEncryptedMedia } from '@/services/storage';
+import { sendPeek } from '@/services/peek';
 import { fetchDirectPeer } from '@/services/api';
 import { isOnline, waitForOnline } from '@/lib/presence';
 import { DIRECT_LIMIT } from '@/lib/p2pTransfer';
@@ -92,6 +93,8 @@ export function MessageComposer({
   const [cameraOpen, setCameraOpen] = useState(false);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
+  /** Mesta Peek: the next message can be opened exactly once. */
+  const [peekMode, setPeekMode] = useState(false);
   const longPressTimer = useRef<number | null>(null);
   const longPressFired = useRef(false);
 
@@ -194,6 +197,28 @@ export function MessageComposer({
   const sendText = async () => {
     const body = text.trim();
     if (!body || !keyAvailable || !userId) return;
+
+    if (peekMode) {
+      setSending(true);
+      try {
+        const row = await sendPeek({
+          conversationId,
+          userId,
+          msgType: 'text',
+          text: body,
+          replyToId: replyTo?.id ?? null,
+        });
+        setText('');
+        onCancelReply();
+        setPeekMode(false);
+        onSent(row);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'The Peek could not be sent.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
 
     // Paint the bubble first. Encryption and the network round trip happen after
     // the message is already on screen, so the composer never feels blocked.
@@ -356,6 +381,18 @@ export function MessageComposer({
 
   const uploadAndSend = async (file: File, type: MessageType, captionText: string) => {
     if (!userId) throw new Error('Not signed in.');
+    if (peekMode) {
+      const row = await sendPeek({
+        conversationId,
+        userId,
+        msgType: type,
+        text: captionText,
+        file,
+        replyToId: replyTo?.id ?? null,
+      });
+      onSent(row);
+      return row;
+    }
     const { path, meta } = await uploadEncryptedMedia(conversationId, userId, file);
     const { ciphertext, iv } = await encryptMessage(conversationId, captionText);
     const row = await sendMessage({
@@ -450,6 +487,28 @@ export function MessageComposer({
 
   const sendVoice = async () => {
     if (!pendingVoice) return;
+    if (peekMode) {
+      setUploading(true);
+      try {
+        const row = await sendPeek({
+          conversationId,
+          userId,
+          msgType: 'voice',
+          file: pendingVoice.file,
+          mediaMeta: { duration: pendingVoice.duration },
+          replyToId: replyTo?.id ?? null,
+        });
+        onSent(row);
+        onCancelReply();
+        discardVoice();
+        setPeekMode(false);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'The Peek could not be sent.');
+      } finally {
+        setUploading(false);
+      }
+      return;
+    }
     setUploading(true);
     try {
       const { path, meta } = await uploadEncryptedMedia(conversationId, userId, pendingVoice.file, {
@@ -597,6 +656,26 @@ export function MessageComposer({
         </div>
       )}
 
+      {peekMode && (
+        <div className="flex items-center gap-2 border-b border-border bg-accent/10 px-4 py-2 md:px-6">
+          <Lock className="h-4 w-4 shrink-0 text-accent" />
+          <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
+            <span className="font-semibold">Mesta Peek is on.</span> The recipient can open this
+            once, then it is gone.
+          </p>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 shrink-0"
+            onClick={() => setPeekMode(false)}
+            aria-label="Turn off Mesta Peek"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+
       {replyTo && (
         <div className="flex items-center gap-2 border-b border-border bg-muted px-4 py-2 md:px-6">
           <div className="min-w-0 flex-1 border-l-2 border-accent pl-2">
@@ -670,13 +749,42 @@ export function MessageComposer({
                 rows={2}
                 className="mb-3 min-h-11 resize-none bg-card px-3 py-2 text-sm"
               />
+              <button
+                type="button"
+                onClick={() => setPeekMode((value) => !value)}
+                aria-pressed={peekMode}
+                className={cn(
+                  'mb-3 flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors',
+                  peekMode
+                    ? 'border-accent bg-accent/10'
+                    : 'border-border hover:bg-muted',
+                )}
+              >
+                <Lock
+                  className={cn('h-4 w-4 shrink-0', peekMode ? 'text-accent' : 'text-muted-foreground')}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-semibold text-foreground">Mesta Peek</span>
+                  <span className="block text-[11px] text-muted-foreground">
+                    {peekMode ? 'Opens once, then it is gone' : 'Send as a normal attachment'}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
+                    peekMode ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground',
+                  )}
+                >
+                  {peekMode ? 'On' : 'Off'}
+                </span>
+              </button>
               <div className="flex items-center justify-end gap-2">
               <Button type="button" variant="ghost" onClick={discardMedia} disabled={uploading}>
                 Discard
               </Button>
               <Button type="button" onClick={() => void sendMedia()} disabled={uploading}>
                 {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                Send
+                {peekMode ? 'Send Peek' : 'Send'}
               </Button>
               </div>
             </div>
@@ -735,7 +843,14 @@ export function MessageComposer({
               <span className="text-sm font-medium tabular-nums">
                 {formatDuration(pendingVoice.duration)}
               </span>
-              <span className="ed-meta">Voice message ready</span>
+              {peekMode ? (
+                <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
+                  <Lock className="h-3 w-3" />
+                  Mesta Peek
+                </span>
+              ) : (
+                <span className="ed-meta">Voice message ready</span>
+              )}
               <div className="ml-auto flex items-center gap-1.5">
                 <Button
                   type="button"
@@ -859,6 +974,22 @@ export function MessageComposer({
             </div>
           </PopoverContent>
         </Popover>
+
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(
+            'h-11 w-11 shrink-0',
+            peekMode && 'bg-accent text-accent-foreground hover:bg-accent/90 hover:text-accent-foreground',
+          )}
+          onClick={() => setPeekMode((value) => !value)}
+          disabled={recording}
+          aria-pressed={peekMode}
+          aria-label={peekMode ? 'Turn off Mesta Peek' : 'Turn on Mesta Peek'}
+        >
+          <Lock className="h-5 w-5" />
+        </Button>
 
         <Textarea
           ref={textareaRef}

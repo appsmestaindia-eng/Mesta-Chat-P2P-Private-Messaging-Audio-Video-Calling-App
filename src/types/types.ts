@@ -114,6 +114,11 @@ export interface MediaMeta {
   transferId?: string;
   /** SHA-256 of the received bytes, verified before the transfer is reported done. */
   sha256?: string;
+  /**
+   * Mesta Peek marker. The message row carries only a decoy label and this flag;
+   * the real ciphertext lives in peek_payloads and is released once, server-side.
+   */
+  peek?: boolean;
 }
 
 export interface DecryptedMessage {

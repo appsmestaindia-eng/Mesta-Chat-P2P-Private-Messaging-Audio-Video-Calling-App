@@ -71,6 +71,8 @@ interface MediaMeta {
   name?: string;
   mime?: string;
   kind?: string;
+  /** Mesta Peek: the body is a decoy label, so the copy must never describe it. */
+  peek?: boolean;
 }
 
 interface Copy {
@@ -94,6 +96,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * message and must not try to.
  */
 function describeMessage(msgType: string, meta: MediaMeta | null): { pref: PrefCategory; phrase: string } {
+  if (meta?.peek === true) return { pref: 'messages', phrase: 'sent you a Mesta Peek' };
   if (msgType === 'image') return { pref: 'media', phrase: 'sent you a photo' };
   if (msgType === 'video') return { pref: 'media', phrase: 'sent you a video' };
   if (msgType === 'voice') return { pref: 'voice', phrase: 'sent you a voice message' };
@@ -111,6 +114,7 @@ function describeMessage(msgType: string, meta: MediaMeta | null): { pref: PrefC
 // describeMessage because that one is a sentence ("sent you a photo") while
 // this one is a standalone label.
 function mediaPreviewPhrase(msgType: string, meta: MediaMeta | null): string {
+  if (meta?.peek === true) return '🔒 Mesta Peek';
   if (msgType === 'image') return '📷 Photo';
   if (msgType === 'video') return '🎥 Video';
   if (msgType === 'voice') return '🎤 Voice message';

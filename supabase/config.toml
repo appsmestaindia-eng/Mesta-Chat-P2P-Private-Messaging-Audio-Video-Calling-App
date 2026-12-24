@@ -12,6 +12,13 @@ allowed_mime_types = ["image/png", "image/jpeg", "image/webp"]
 public = true
 file_size_limit = "25MiB"
 
+# Mesta Peek media. Private on purpose: the only way to read an object is a
+# short-lived signed URL minted by the peek-open function after the one-time
+# claim has already been committed.
+[storage.buckets.peek_media]
+public = false
+file_size_limit = "25MiB"
+
 [functions.auth-register]
 enabled = true
 verify_jwt = false

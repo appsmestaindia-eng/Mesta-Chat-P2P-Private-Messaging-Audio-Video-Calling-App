@@ -812,6 +812,90 @@ export type Database = {
           },
         ]
       }
+      email_dedupe: {
+        Row: {
+          created_at: string
+          dedupe_key: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          dedupe_key: string
+        }
+        Update: {
+          created_at?: string
+          dedupe_key?: string
+        }
+        Relationships: []
+      }
+      email_logs: {
+        Row: {
+          created_at: string
+          email_type: string
+          error_code: string | null
+          id: string
+          provider_message_id: string | null
+          recipient: string
+          status: string
+          subject: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          email_type: string
+          error_code?: string | null
+          id?: string
+          provider_message_id?: string | null
+          recipient: string
+          status?: string
+          subject: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          email_type?: string
+          error_code?: string | null
+          id?: string
+          provider_message_id?: string | null
+          recipient?: string
+          status?: string
+          subject?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      email_templates: {
+        Row: {
+          body_html: string
+          body_text: string
+          enabled: boolean
+          key: string
+          subject: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          body_html: string
+          body_text?: string
+          enabled?: boolean
+          key: string
+          subject: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          body_html?: string
+          body_text?: string
+          enabled?: boolean
+          key?: string
+          subject?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       email_verifications: {
         Row: {
           attempts: number
@@ -1354,6 +1438,48 @@ export type Database = {
           },
         ]
       }
+      message_deletion_requests: {
+        Row: {
+          cancelled_at: string | null
+          conversation_id: string
+          created_at: string
+          execute_after: string
+          executed_at: string | null
+          id: string
+          message_id: string
+          requested_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          cancelled_at?: string | null
+          conversation_id: string
+          created_at?: string
+          execute_after: string
+          executed_at?: string | null
+          id?: string
+          message_id: string
+          requested_by: string
+        }
+        Update: {
+          cancelled_at?: string | null
+          conversation_id?: string
+          created_at?: string
+          execute_after?: string
+          executed_at?: string | null
+          id?: string
+          message_id?: string
+          requested_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_deletion_requests_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       message_deletions: {
         Row: {
           created_at: string
@@ -1542,8 +1668,8 @@ export type Database = {
           ciphertext: string
           conversation_id: string
           created_at: string
-          deleted_for_everyone: boolean
           deleted_by: string | null
+          deleted_for_everyone: boolean
           edited_at: string | null
           expires_at: string | null
           id: string
@@ -1561,8 +1687,8 @@ export type Database = {
           ciphertext: string
           conversation_id: string
           created_at?: string
-          deleted_for_everyone?: boolean
           deleted_by?: string | null
+          deleted_for_everyone?: boolean
           edited_at?: string | null
           expires_at?: string | null
           id?: string
@@ -1579,8 +1705,8 @@ export type Database = {
           ciphertext?: string
           conversation_id?: string
           created_at?: string
-          deleted_for_everyone?: boolean
           deleted_by?: string | null
+          deleted_for_everyone?: boolean
           edited_at?: string | null
           expires_at?: string | null
           id?: string
@@ -1865,7 +1991,6 @@ export type Database = {
           expires_at: string
           id: string
           message_id: string | null
-          metadata: Json
           msg_type: string | null
           read_at: string | null
           story_id: string | null
@@ -1885,7 +2010,6 @@ export type Database = {
           expires_at?: string
           id?: string
           message_id?: string | null
-          metadata?: Json
           msg_type?: string | null
           read_at?: string | null
           story_id?: string | null
@@ -2038,6 +2162,141 @@ export type Database = {
             foreignKeyName: "notification_preferences_user_id_fkey"
             columns: ["user_id"]
             isOneToOne: true
+            referencedRelation: "visible_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      peek_payloads: {
+        Row: {
+          ciphertext: string
+          conversation_id: string
+          created_at: string
+          iv: string
+          media_meta: Json | null
+          media_path: string | null
+          message_id: string
+          revoked_at: string | null
+          sender_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ciphertext: string
+          conversation_id: string
+          created_at?: string
+          iv: string
+          media_meta?: Json | null
+          media_path?: string | null
+          message_id: string
+          revoked_at?: string | null
+          sender_id?: string
+        }
+        Update: {
+          ciphertext?: string
+          conversation_id?: string
+          created_at?: string
+          iv?: string
+          media_meta?: Json | null
+          media_path?: string | null
+          message_id?: string
+          revoked_at?: string | null
+          sender_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "peek_payloads_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_payloads_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: true
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_payloads_sender_id_fkey"
+            columns: ["sender_id"]
+            isOneToOne: false
+            referencedRelation: "admin_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_payloads_sender_id_fkey"
+            columns: ["sender_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_payloads_sender_id_fkey"
+            columns: ["sender_id"]
+            isOneToOne: false
+            referencedRelation: "public_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_payloads_sender_id_fkey"
+            columns: ["sender_id"]
+            isOneToOne: false
+            referencedRelation: "visible_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      peek_views: {
+        Row: {
+          message_id: string
+          viewed_at: string
+          viewer_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          message_id: string
+          viewed_at?: string
+          viewer_id?: string
+        }
+        Update: {
+          message_id?: string
+          viewed_at?: string
+          viewer_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "peek_views_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_views_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "admin_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_views_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_views_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
+            referencedRelation: "public_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "peek_views_viewer_id_fkey"
+            columns: ["viewer_id"]
+            isOneToOne: false
             referencedRelation: "visible_profiles"
             referencedColumns: ["id"]
           },
@@ -3863,7 +4122,7 @@ export type Database = {
       }
       add_group_members: {
         Args: { p_conversation_id: string; p_user_ids: string[] }
-        Returns: undefined
+        Returns: number
       }
       admin_dashboard_stats: { Args: Record<PropertyKey, never>; Returns: Json }
       admin_database_health: { Args: Record<PropertyKey, never>; Returns: Json }
@@ -3917,6 +4176,12 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      apply_message_tombstone:
+        | { Args: { p_message_id: string }; Returns: string }
+        | {
+            Args: { p_deleted_by?: string; p_message_id: string }
+            Returns: string
+          }
       apply_privacy_preset: {
         Args: { p_preset: Database["public"]["Enums"]["privacy_preset"] }
         Returns: undefined
@@ -3953,6 +4218,10 @@ export type Database = {
       }
       can_view_story: {
         Args: { owner: string; viewer: string }
+        Returns: boolean
+      }
+      cancel_message_deletion: {
+        Args: { p_request_id: string }
         Returns: boolean
       }
       check_login_throttle: { Args: { p_identifier: string }; Returns: Json }
@@ -4049,43 +4318,9 @@ export type Database = {
           isSetofReturn: false
         }
       }
-      cancel_message_deletion: {
-        Args: { p_request_id: string }
-        Returns: boolean
-      }
-      execute_due_message_deletions: {
-        Args: Record<PropertyKey, never>
-        Returns: number
-      }
-      request_message_deletion: {
-        Args: { p_message_id: string; p_delay_seconds?: number }
-        Returns: Json
-      }
       delete_message_for_everyone: {
         Args: { p_message_id: string }
-        Returns: {
-          ciphertext: string
-          conversation_id: string
-          created_at: string
-          deleted_for_everyone: boolean
-          edited_at: string | null
-          expires_at: string | null
-          id: string
-          iv: string
-          media_meta: Json | null
-          media_path: string | null
-          movement_id: string | null
-          msg_type: Database["public"]["Enums"]["message_type"]
-          preview_text: string | null
-          reply_to_id: string | null
-          sender_id: string
-        }
-        SetofOptions: {
-          from: "*"
-          to: "messages"
-          isOneToOne: true
-          isSetofReturn: false
-        }
+        Returns: Json
       }
       delete_message_for_me: {
         Args: { p_message_id: string }
@@ -4108,6 +4343,7 @@ export type Database = {
           ciphertext: string
           conversation_id: string
           created_at: string
+          deleted_by: string | null
           deleted_for_everyone: boolean
           edited_at: string | null
           expires_at: string | null
@@ -4154,6 +4390,10 @@ export type Database = {
       ensure_referral_code: {
         Args: Record<PropertyKey, never>
         Returns: string
+      }
+      execute_due_message_deletions: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
       }
       feedback_admin_list: {
         Args: Record<PropertyKey, never>
@@ -4434,6 +4674,63 @@ export type Database = {
       }
       my_story_likes: { Args: Record<PropertyKey, never>; Returns: string[] }
       my_story_views: { Args: Record<PropertyKey, never>; Returns: string[] }
+      peek_is_sender: { Args: { p_message_id: string }; Returns: boolean }
+      peek_open: {
+        Args: { p_message_id: string }
+        Returns: {
+          ciphertext: string
+          iv: string
+          media_meta: Json
+          media_path: string
+        }[]
+      }
+      peek_revoke: { Args: { p_message_id: string }; Returns: boolean }
+      peek_send: {
+        Args: {
+          p_ciphertext: string
+          p_conversation_id: string
+          p_display_meta?: Json
+          p_iv: string
+          p_label_ciphertext: string
+          p_label_iv: string
+          p_media_meta?: Json
+          p_media_path?: string
+          p_msg_type: Database["public"]["Enums"]["message_type"]
+          p_preview_text?: string
+          p_reply_to_id?: string
+        }
+        Returns: {
+          ciphertext: string
+          conversation_id: string
+          created_at: string
+          deleted_by: string | null
+          deleted_for_everyone: boolean
+          edited_at: string | null
+          expires_at: string | null
+          id: string
+          iv: string
+          media_meta: Json | null
+          media_path: string | null
+          movement_id: string | null
+          msg_type: Database["public"]["Enums"]["message_type"]
+          preview_text: string | null
+          reply_to_id: string | null
+          sender_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "messages"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      peek_status: {
+        Args: { p_message_id: string }
+        Returns: {
+          user_id: string
+          viewed_at: string
+        }[]
+      }
       pending_policy_acceptances: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -4497,6 +4794,10 @@ export type Database = {
         }[]
       }
       record_story_view: { Args: { p_story_id: string }; Returns: undefined }
+      request_message_deletion: {
+        Args: { p_delay_seconds?: number; p_message_id: string }
+        Returns: Json
+      }
       revoke_group_invite: { Args: { p_invite_id: string }; Returns: undefined }
       search_people: {
         Args: { p_query: string }

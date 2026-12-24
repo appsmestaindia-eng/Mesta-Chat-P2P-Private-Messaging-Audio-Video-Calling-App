@@ -21,6 +21,7 @@ import { EDIT_WINDOW_MS } from '@/services/api';
 import type { MediaMeta, Message, MessageReaction, MessageType } from '@/types/types';
 import { LocationMessageBubble } from './LocationMessageBubble';
 import { EncryptedMedia } from './EncryptedMedia';
+import { MestaPeekCard } from './MestaPeekCard';
 import { LocalFileMessage } from './LocalFileMessage';
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
@@ -202,12 +203,16 @@ export function MessageBubble({
   // A location message decrypts to a JSON payload, not prose. It is rendered by
   // its own bubble, so the text path must stay out of the way.
   const isLocation = message.msg_type === 'location';
-  const showText = !isLocation && body.trim().length > 0;
+  // A Peek decrypts to a decoy label, never to its content, so the text path and
+  // every share path must stay out of the way.
+  const isPeek = meta?.peek === true;
+  const showText = !isLocation && !isPeek && body.trim().length > 0;
   const canShareToMovements =
-    showText ||
-    message.msg_type === 'image' ||
-    message.msg_type === 'video' ||
-    message.msg_type === 'gif';
+    !isPeek &&
+    (showText ||
+      message.msg_type === 'image' ||
+      message.msg_type === 'video' ||
+      message.msg_type === 'gif');
   // A message that is nothing but emoji gets the display treatment. Capped at
   // three so a wall of emoji still renders as ordinary text.
   const emojiMatch = useMemo(() => (showText ? emojiOnly(body) : null), [body, showText]);
@@ -229,6 +234,7 @@ export function MessageBubble({
 
   const hasMedia =
     !message.deleted_for_everyone &&
+    !isPeek &&
     message.msg_type !== 'text' &&
     message.msg_type !== 'system' &&
     Boolean(message.media_path);
@@ -239,6 +245,7 @@ export function MessageBubble({
   // the menu item is worth showing.
   const canEdit =
     isOwn &&
+    !isPeek &&
     message.msg_type === 'text' &&
     !message.deleted_for_everyone &&
     now - new Date(message.created_at).getTime() < EDIT_WINDOW_MS;
@@ -420,6 +427,20 @@ export function MessageBubble({
                   : (reply.text ?? TYPE_LABEL[reply.type])}
               </p>
             </button>
+          )}
+
+          {isPeek && !message.deleted_for_everyone && (
+            <div className="mb-1.5">
+              <MestaPeekCard
+                messageId={message.id}
+                conversationId={message.conversation_id}
+                msgType={message.msg_type}
+                meta={meta}
+                isOwn={isOwn}
+                senderName={senderName}
+                currentUserId={currentUserId}
+              />
+            </div>
           )}
 
           {meta?.p2p && (
@@ -621,7 +642,7 @@ export function MessageBubble({
               Forward
             </DropdownMenuItem>
           )}
-          {onShare && !message.deleted_for_everyone && (
+          {onShare && !message.deleted_for_everyone && !isPeek && (
             <DropdownMenuItem onSelect={() => onShare(message, body)}>
               <Share2 className="mr-2 h-4 w-4" />
               Share
