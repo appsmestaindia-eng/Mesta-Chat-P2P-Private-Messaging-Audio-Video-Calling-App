@@ -16,6 +16,26 @@ interface LiveLocationBroadcasterProps {
 const UPDATE_INTERVAL_MS = 30_000;
 
 /**
+ * A fix is only sent when the device moved at least this far, or when the new
+ * fix is meaningfully more accurate than the last one sent. Without it a
+ * stationary phone rewrote the same coordinates every 30 seconds.
+ */
+const MIN_MOVE_METERS = 15;
+
+/** Great-circle distance in metres. */
+function distanceMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const R = 6_371_000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const h =
+    Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
  * Broadcasts an active live-location session.
  *
  * It only runs while a session exists on this device and has not expired, and
@@ -27,6 +47,8 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | null = null;
+    // Last fix actually written to the server, used to skip stationary ticks.
+    let lastSent: { lat: number; lng: number; accuracy: number } | null = null;
 
     const stop = () => {
       if (timer) {
@@ -51,10 +73,26 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
         const still = readLiveSession(conversationId);
         if (!still || still.liveId !== session.liveId) return;
 
-        const { ciphertext, iv } = await encryptLocation(conversationId, {
+        const next = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: pos.coords.accuracy,
+        };
+
+        // Nothing meaningful changed: same place, no better accuracy. Sending
+        // it again would only churn the row and wake every recipient.
+        if (
+          lastSent &&
+          distanceMeters(lastSent, next) < MIN_MOVE_METERS &&
+          next.accuracy >= lastSent.accuracy * 0.8
+        ) {
+          return;
+        }
+
+        const { ciphertext, iv } = await encryptLocation(conversationId, {
+          lat: next.lat,
+          lng: next.lng,
+          accuracy: next.accuracy,
           name: session.name,
           liveId: session.liveId,
           liveUntil: session.liveUntil,
@@ -62,6 +100,7 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
         // Rewrite the one message this session owns. Inserting here is what
         // used to produce a new bubble every tick.
         await updateLocationMessage(session.messageId, ciphertext, iv);
+        lastSent = next;
       } catch {
         // A denied permission or a lost fix skips this tick. The session stays
         // alive until its deadline so a transient failure does not end sharing.
@@ -78,6 +117,14 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
     };
 
     startTimer();
+
+    // Timers are throttled or frozen while the page is hidden. Coming back to
+    // the foreground must push a fresh fix at once instead of waiting out the
+    // remainder of the interval.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
 
     // Listen for storage writes/clears in the current window or across tabs
     const onSessionChange = (e: Event) => {
@@ -104,6 +151,7 @@ export function LiveLocationBroadcaster({ conversationId }: LiveLocationBroadcas
       stop();
       window.removeEventListener(LIVE_LOCATION_SESSION_EVENT, onSessionChange);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [conversationId]);
 
