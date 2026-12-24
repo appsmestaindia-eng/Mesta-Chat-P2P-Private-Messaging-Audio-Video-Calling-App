@@ -676,7 +676,7 @@ Deno.serve(async (req) => {
         .select('user_id')
         .in('conversation_id', convIds)
         .neq('user_id', story.user_id);
-      recipients = Array.from(new Set((peers ?? []).map((p) => p.user_id)));
+      recipients = Array.from(new Set((peers ?? []).map((p) => p.user_id)));      actorId = story.user_id;      pushSenderName = actorName;
       eventKey = `story:${story.id}:new`;
       copy = {
         pref: 'movements',
@@ -1051,7 +1051,7 @@ Deno.serve(async (req) => {
       await admin
         .from('notification_deliveries')
         .update({ event_id: eventRow.id })
-        .eq('id', claim.id);
+        .eq('id', claim?.id ?? '');
     }
 
     const { data: subs } = await admin
@@ -1087,7 +1087,7 @@ Deno.serve(async (req) => {
         await admin
           .from('notification_deliveries')
           .update({ status: 'skipped', reason: 'no_subscription' })
-          .eq('id', claim.id);
+          .eq('id', claim?.id ?? '');
       }
       summary.skipped += 1;
       continue;
@@ -1266,9 +1266,9 @@ Deno.serve(async (req) => {
       } else {
         lastError = `OneSignal ${result.status}: ${result.body}`;
         if (category === 'test') probeError = lastError;
-    // FCM fan-out. Same title, body and redaction decision as Web Push — the
+    }    // FCM fan-out. Same title, body and redaction decision as Web Push — the
     // privacy rule is applied once, before either transport is touched.
-    if (fcmTokens?.length) {
+    if (delivered === 0 && fcmTokens?.length) {
       const config = await loadFcmConfig(admin);
       if (config) {
         const channelId = channelForCategory(copy.pref);
@@ -1405,7 +1405,7 @@ Deno.serve(async (req) => {
     } else {
       // No app id or no REST key. Say so explicitly rather than reporting a
       // bare `push_failed`, so the delivery row names the real cause.
-      lastError = 'onesignal_not_configured';
+      lastError = 'fcm_not_configured';
       if (category === 'test') probeError = lastError;
     }
 
@@ -1465,7 +1465,7 @@ Deno.serve(async (req) => {
         reason: delivered > 0 ? null : 'push_failed',
         error: delivered > 0 ? null : lastError,
       })
-      .eq('id', claim.id);
+      .eq('id', claim?.id ?? '');
     if (delivered > 0) summary.sent += 1;
     else summary.failed += 1;
   }
@@ -1473,5 +1473,58 @@ Deno.serve(async (req) => {
   await clearPreview();
   return json(summary);
     }
-  }
 });
+
+// Direct FCM (HTTP v1) helpers. Credentials come from fcm_credentials when
+// enabled, otherwise from FIREBASE_* function secrets. Values never logged.
+type FcmConfig = { projectId: string; clientEmail: string; privateKey: string };
+function fcmBase64url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function fcmPemToDer(pem: string): Uint8Array {
+  const body = pem.replace(/-----BEGIN PRIVATE KEY-----/, '').replace(/-----END PRIVATE KEY-----/, '').replace(/\s+/g, '');
+  const binary = atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+async function loadFcmConfig(admin: ReturnType<typeof createClient>): Promise<FcmConfig | null> {
+  try {
+    const { data: row } = await admin.from('fcm_credentials').select('enabled, project_id, client_email, private_key').eq('id', true).maybeSingle();
+    if (row?.enabled === true) {
+      const account = parseServiceAccount(JSON.stringify({ project_id: row.project_id, client_email: row.client_email, private_key: row.private_key }));
+      if (account) return account;
+    }
+  } catch { /* fall through to env secrets */ }
+  const account = parseServiceAccount(JSON.stringify({ project_id: Deno.env.get('FIREBASE_PROJECT_ID') ?? '', client_email: Deno.env.get('FIREBASE_CLIENT_EMAIL') ?? '', private_key: Deno.env.get('FIREBASE_PRIVATE_KEY') ?? '' }));
+  return account;
+}
+let fcmTokenCache: { value: string; expiresAt: number } | null = null;
+async function fcmAccessToken(config: FcmConfig): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  if (fcmTokenCache && fcmTokenCache.expiresAt > now + 60) return fcmTokenCache.value;
+  const header = fcmBase64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claim = fcmBase64url(new TextEncoder().encode(JSON.stringify({ iss: config.clientEmail, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })));
+  const unsigned = `${header}.${claim}`;
+  const key = await crypto.subtle.importKey('pkcs8', fcmPemToDer(config.privateKey), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const jwt = `${unsigned}.${fcmBase64url(new Uint8Array(signature))}`;
+  const response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }) });
+  const payload = (await response.json()) as { access_token?: string; error_description?: string };
+  if (!response.ok || !payload.access_token) throw new Error(payload.error_description ?? `Token exchange failed (${response.status})`);
+  fcmTokenCache = { value: payload.access_token, expiresAt: now + 3600 };
+  return payload.access_token;
+}
+async function sendFcm(config: FcmConfig | null, message: unknown): Promise<{ ok: boolean; status: number; body: string }> {
+  if (!config) return { ok: false, status: 0, body: 'fcm_not_configured' };
+  try {
+    const access = await fcmAccessToken(config);
+    const response = await fetch(`https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
+    const body = response.ok ? '' : (await response.text()).slice(0, 300);
+    return { ok: response.ok, status: response.status, body };
+  } catch (err) {
+    return { ok: false, status: 0, body: err instanceof Error ? err.message : String(err) };
+  }
+}
