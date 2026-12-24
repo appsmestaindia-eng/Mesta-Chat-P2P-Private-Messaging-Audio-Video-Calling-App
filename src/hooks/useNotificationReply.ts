@@ -57,7 +57,7 @@ async function trySend(item: PendingReply): Promise<boolean> {
       conversation_id: item.conversationId,
       ciphertext,
       iv,
-      msg_type: 'text',
+      msg_type: 'text', preview_text: item.text.slice(0, 200),
     });
     return true;
   } catch (err) {
