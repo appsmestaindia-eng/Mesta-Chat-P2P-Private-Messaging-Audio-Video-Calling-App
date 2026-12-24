@@ -1,0 +1,41 @@
+# Manual Supabase deploy: migrations first, then edge functions.
+# Required Actions secrets (names only here, values in GitHub settings):
+#   SUPABASE_ACCESS_TOKEN, SUPABASE_PROJECT_REF
+# Function secrets (OneSignal, Firebase FCM, VAPID, ...) are set in the
+# Supabase dashboard, never in this repo. See SETUP-CHECKLIST.md.
+name: Supabase deploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets are set
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ] || [ -z "$SUPABASE_PROJECT_REF" ]; then
+            echo "::error::Missing SUPABASE_ACCESS_TOKEN and/or SUPABASE_PROJECT_REF. Add them in Settings -> Secrets and variables -> Actions. See SETUP-CHECKLIST.md."
+            exit 1
+          fi
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Link Supabase project
+        run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
+
+      - name: Apply database migrations
+        run: supabase db push
+
+      - name: Deploy edge functions
+        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"
