@@ -421,6 +421,28 @@ export default function ChatRoomPage() {
     }
   }, [conversationId]);
 
+  // Someone added or removed on another device must appear here without a
+  // reopen. `conversation_members` is already in the realtime publication, so
+  // this only needs a subscription.
+  useEffect(() => {
+    const channel = supabase
+      .channel(`members:${conversationId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'conversation_members',
+          filter: `conversation_id=eq.${conversationId}`,
+        },
+        () => void refreshMembers(),
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [conversationId, refreshMembers]);
+
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
 
   const applyAndBroadcastReceipts = useCallback((newReceipts: MessageReceipt[]) => {

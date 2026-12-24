@@ -301,14 +301,21 @@ export function ChatHeader({
     if (!selected.length) return;
     setAdding(true);
     try {
-      await addGroupMembers(conversation.id, selected);
+      const added = await addGroupMembers(conversation.id, selected);
+      // Nothing was inserted (everyone selected was already a member). Say so
+      // instead of claiming a success that did not happen.
+      if (added === 0) {
+        toast.info('Those people are already in this group.');
+        onMembersChanged();
+        return;
+      }
       try {
         const key = await getConversationKey(conversation.id);
         if (key) await distributeConversationKey(conversation.id, key);
       } catch {
         /* the key is wrapped for new devices the next time a member opens the chat */
       }
-      toast.success(`${selected.length} ${selected.length === 1 ? 'member' : 'members'} added.`);
+      toast.success(`${added} ${added === 1 ? 'member' : 'members'} added.`);
       setSelected([]);
       setSearch('');
       setResults([]);

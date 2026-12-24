@@ -244,12 +244,26 @@ export async function fetchMembers(conversationId: string): Promise<MemberRow[]>
   }));
 }
 
-export async function addGroupMembers(conversationId: string, userIds: string[]): Promise<void> {
+/**
+ * Returns how many members the database actually inserted.
+ *
+ * `add_group_members` skips ids that are already members and reports nothing
+ * back, so the only trustworthy answer is the difference between the member
+ * list before and after. The caller must report this number, never the number
+ * of people it asked for.
+ */
+export async function addGroupMembers(conversationId: string, userIds: string[]): Promise<number> {
+  const before = await fetchMembers(conversationId);
+  const beforeIds = new Set(before.map((row) => row.user_id));
+
   const { error } = await supabase.rpc('add_group_members', {
     p_conversation_id: conversationId,
     p_user_ids: userIds,
   });
   if (error) throw new Error(error.message);
+
+  const after = await fetchMembers(conversationId);
+  return after.filter((row) => !beforeIds.has(row.user_id)).length;
 }
 
 export async function leaveConversation(conversationId: string): Promise<void> {
