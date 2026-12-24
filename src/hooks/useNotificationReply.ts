@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { encryptMessage } from '@/lib/e2ee';
 import { sendMessage } from '@/services/api';
 import { supabase } from '@/db/supabase';
-import { onNativeAction } from '@/lib/androidApp';
+import { onNativeAction, reportReply } from '@/lib/androidApp';
 
 /**
  * Receives inline replies typed into a notification and sends them.
@@ -71,6 +71,18 @@ async function flushQueue(): Promise<void> {
   writeQueue(remaining);
 }
 
+/** A reply can start the app, before the keys have finished loading. */
+async function encryptWhenReady(conversationId: string, text: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await encryptMessage(conversationId, text);
+    } catch (error) {
+      if (attempt >= 6) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    }
+  }
+}
+
 export function useNotificationReply(): void {
   useEffect(() => {
     const handle = async (event: MessageEvent) => {
@@ -86,6 +98,7 @@ export function useNotificationReply(): void {
       // check happens here where the session actually lives.
       const { data: sessionData } = await supabase.auth.getSession();
       if (!sessionData.session) {
+        reportReply(conversationId, text, false);
         toast.error('Session expired. Open MestaChat to sign in again.');
         return;
       }
@@ -93,8 +106,9 @@ export function useNotificationReply(): void {
       let ciphertext: string;
       let iv: string;
       try {
-        ({ ciphertext, iv } = await encryptMessage(conversationId, text));
+        ({ ciphertext, iv } = await encryptWhenReady(conversationId, text));
       } catch {
+        reportReply(conversationId, text, false);
         // No key for this conversation yet — the reply cannot be encrypted, so it
         // must not be sent. Opening the chat lets the key arrive first.
         toast.error('Encryption key not ready. Open the chat to reply.');
@@ -107,15 +121,25 @@ export function useNotificationReply(): void {
 
       if (!navigator.onLine) {
         writeQueue([...readQueue(), { id, conversationId, ciphertext, iv, createdAt: Date.now() }]);
+        reportReply(conversationId, text, false);
         toast.success('Reply queued — it will send when you reconnect.');
         return;
       }
 
       try {
-        await sendMessage({ id, conversation_id: conversationId, ciphertext, iv, msg_type: 'text' });
+        await sendMessage({
+          id,
+          conversation_id: conversationId,
+          ciphertext,
+          iv,
+          msg_type: 'text',
+          preview_text: text,
+        });
+        reportReply(conversationId, text, true);
         toast.success('Reply sent.');
       } catch {
         writeQueue([...readQueue(), { id, conversationId, ciphertext, iv, createdAt: Date.now() }]);
+        reportReply(conversationId, text, false);
         toast.error('Reply queued — it will send when you reconnect.');
       }
     };

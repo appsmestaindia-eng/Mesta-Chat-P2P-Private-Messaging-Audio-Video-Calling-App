@@ -3,6 +3,7 @@ import { fetchSecretConversationIds } from '@/lib/secretChats';
 import { setSecureMode } from '@/lib/mestaSecure';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { setOpenChat } from '@/lib/androidApp';
 import { toast } from 'sonner';
 import { ChatHeader } from '@/components/chat/ChatHeader';
 import IncomingTransferListener from '@/components/chat/IncomingTransferListener';
@@ -157,6 +158,12 @@ export default function ChatRoomPage() {
   const jumpTokenRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
   const [chatTheme, setChatTheme] = useState(() => readChatTheme(conversationId));
+  // Its notifications are cleared, and no new ones appear, while it is on screen.
+  useEffect(() => {
+    setOpenChat(conversationId);
+    return () => setOpenChat('');
+  }, [conversationId]);
+
   useEffect(() => {
     const onTheme = (event: Event) => {
       const detail = (event as CustomEvent<{ conversationId: string }>).detail;

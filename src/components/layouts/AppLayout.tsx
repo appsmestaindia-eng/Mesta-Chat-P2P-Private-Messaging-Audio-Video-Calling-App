@@ -36,6 +36,7 @@ import { useAlertSound } from '@/hooks/useAlertSound';
 import { useUnreadNotifications } from '@/hooks/useUnreadNotifications';
 import { useUnseenMovements } from '@/hooks/useUnseenMovements';
 import { avatarCacheVersion, subscribeAvatarCache } from '@/lib/avatarCache';
+import { supabase } from '@/db/supabase';
 import { startDeliveryAck } from '@/lib/deliveryAck';
 import { startLastSeen, stopLastSeen } from '@/lib/lastSeen';
 import { syncPushSubscription } from '@/lib/push';
@@ -186,6 +187,12 @@ export function AppLayout() {
   // A no-op in a browser, where there is no bridge.
   useEffect(() => {
     if (!profile?.id) return;
+    // Quiet hours are checked on the server against this phone's own clock.
+    void supabase
+      .from('notification_preferences')
+      .update({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } as never)
+      .eq('user_id', profile.id)
+      .then();
     return startFcmTokenSync();
   }, [profile?.id]);
 

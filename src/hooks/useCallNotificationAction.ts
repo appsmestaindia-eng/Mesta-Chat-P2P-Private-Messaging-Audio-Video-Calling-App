@@ -3,7 +3,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useCall } from '@/contexts/CallContext';
 import { useGroupCall } from '@/contexts/GroupCallContext';
 import { supabase } from '@/db/supabase';
-import { onNativeAction } from '@/lib/androidApp';
+import { onNativeAction, reportActionDone } from '@/lib/androidApp';
 
 /**
  * Handles Accept / Dismiss tapped on a call notification.
@@ -101,14 +101,14 @@ export function useCallNotificationAction(): void {
 
     if (pending.action === 'reject') {
       if (ringing) {
-        void declineCall();
+        void declineCall().finally(reportActionDone);
       } else {
         void supabase
           .from('calls')
           .update({ status: 'declined', ended_at: new Date().toISOString() })
           .eq('id', pending.callId)
           .eq('status', 'ringing')
-          .then();
+          .then(reportActionDone);
       }
       setPending(null);
       return;

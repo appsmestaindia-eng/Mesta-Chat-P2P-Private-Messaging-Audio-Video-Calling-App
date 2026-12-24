@@ -6,6 +6,8 @@ import android.content.SharedPreferences;
 import android.webkit.JavascriptInterface;
 import com.google.firebase.messaging.FirebaseMessaging;
 import java.util.UUID;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 /** The `window.MestaNative` object used by src/lib/fcm.ts and src/lib/androidApp.ts. */
 public class MestaBridge {
@@ -67,13 +69,51 @@ public class MestaBridge {
         return "1.0";
     }
 
-    /** Returns and removes the notification action of this kind, or null. */
+    /** Adds an action for the page. Several replies can wait at once. */
+    static synchronized void queueAction(Context context, String kind, String payload) {
+        String key = "queue_" + kind;
+        JSONArray queue = queue(context, key);
+        queue.put(payload);
+        prefs(context).edit().putString(key, queue.toString()).apply();
+    }
+
+    private static JSONArray queue(Context context, String key) {
+        try {
+            return new JSONArray(prefs(context).getString(key, "[]"));
+        } catch (JSONException e) {
+            return new JSONArray();
+        }
+    }
+
+    /** Returns and removes the oldest waiting action of this kind, or null. */
     @JavascriptInterface
     public String takeAction(String kind) {
-        String key = "action_" + kind;
-        String value = prefs(context).getString(key, null);
-        if (value != null) prefs(context).edit().remove(key).apply();
-        return value;
+        synchronized (MestaBridge.class) {
+            String key = "queue_" + kind;
+            JSONArray queue = queue(context, key);
+            if (queue.length() == 0) return null;
+            String value = queue.optString(0, null);
+            queue.remove(0);
+            prefs(context).edit().putString(key, queue.toString()).apply();
+            return value;
+        }
+    }
+
+    @JavascriptInterface
+    public void replyResult(String chatId, String text, boolean sent) {
+        MainActivity.replyFinished(context, chatId, text, sent);
+    }
+
+    /** A decline has been stored on the server. */
+    @JavascriptInterface
+    public void actionDone() {
+        MainActivity.finishBackgroundAction();
+    }
+
+    @JavascriptInterface
+    public void setOpenChat(String chatId) {
+        MainActivity.setOpenChat(chatId);
+        if (chatId != null && !chatId.isEmpty()) ChatNotifications.clear(context, chatId);
     }
 
     @JavascriptInterface

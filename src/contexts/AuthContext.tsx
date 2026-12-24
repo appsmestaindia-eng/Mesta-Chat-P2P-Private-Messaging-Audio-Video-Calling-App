@@ -40,6 +40,37 @@ async function readFunctionError(error: unknown): Promise<string | null> {
   }
 }
 
+const PROFILE_KEY = 'mesta:offline-profile';
+
+/** The signed-in user as supabase-js saved it, for starting with no network. */
+function storedUser(): User | null {
+  try {
+    const key = Object.keys(localStorage).find((k) => /^sb-.+-auth-token$/.test(k));
+    const saved = key ? (JSON.parse(localStorage.getItem(key) ?? 'null') as { user?: User } | null) : null;
+    return saved?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function cachedProfile(userId: string): Profile | null {
+  try {
+    const row = JSON.parse(localStorage.getItem(PROFILE_KEY) ?? 'null') as Profile | null;
+    return row?.id === userId ? row : null;
+  } catch {
+    return null;
+  }
+}
+
+function rememberProfile(row: Profile | null): void {
+  try {
+    if (row) localStorage.setItem(PROFILE_KEY, JSON.stringify(row));
+    else localStorage.removeItem(PROFILE_KEY);
+  } catch {
+    // Storage blocked: offline start is simply unavailable.
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -59,12 +90,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const row = await fetchMyProfile(session.user.id);
       setProfile(row);
+      rememberProfile(row);
       await ensureDevice(session.user.id);
       setDeviceReady(true);
       void touchLastSeen();
     } catch (error) {
       console.error('profile load failed', error);
-      setProfile(null);
+      const offline = cachedProfile(session.user.id);
+      setProfile(offline);
+      if (!offline) return;
+      // The device keys are local, so cached chats can still be read.
+      await ensureDevice(session.user.id)
+        .then(() => setDeviceReady(true))
+        .catch(() => undefined);
     }
   }, []);
 
@@ -83,26 +121,52 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
 
+    // Offline, an expired token cannot be refreshed. Keep the saved sign-in
+    // until the network is back instead of sending the user to the login page.
+    const offlineSession = (): Session | null => {
+      const saved = navigator.onLine ? null : storedUser();
+      return saved ? ({ user: saved } as Session) : null;
+    };
+
+    const early = offlineSession();
+    if (early) {
+      setUser(early.user);
+      setProfile(cachedProfile(early.user.id));
+      setLoading(false);
+    }
+
     supabase.auth
       .getSession()
       .then(async ({ data }) => {
         if (!active) return;
-        setUser(data.session?.user ?? null);
-        await loadProfile(data.session);
+        const session = data.session ?? offlineSession();
+        setUser(session?.user ?? null);
+        await loadProfile(session);
       })
       .catch((error) => console.error('session restore failed', error))
       .finally(() => {
         if (active) setLoading(false);
       });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, changed) => {
+      const session = changed ?? (event === 'SIGNED_OUT' ? null : offlineSession());
       setUser(session?.user ?? null);
       void loadProfile(session);
     });
 
+    const onOnline = () => {
+      void supabase.auth.getSession().then(({ data }) => {
+        if (!active || !data.session) return;
+        setUser(data.session.user);
+        void loadProfile(data.session);
+      });
+    };
+    window.addEventListener('online', onOnline);
+
     return () => {
       active = false;
       listener.subscription.unsubscribe();
+      window.removeEventListener('online', onOnline);
     };
   }, [loadProfile]);
 
@@ -143,6 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (accountId) await clearAccount(accountId);
     else await clearAll();
     resetProfileCache();
+    rememberProfile(null);
     cachedAccountRef.current = null;
     setUser(null);
     setProfile(null);

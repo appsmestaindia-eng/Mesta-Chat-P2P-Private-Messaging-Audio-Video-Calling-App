@@ -1,8 +1,10 @@
 package com.mestachat.mestatech;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
@@ -57,7 +59,13 @@ public class ScreenCaptureService extends Service {
             .build();
         // Android 10+ requires this to be running before the projection is opened.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+            // Keeps the call's microphone live while another app is on screen.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            }
+            startForeground(41, notification, types);
         } else {
             startForeground(41, notification);
         }

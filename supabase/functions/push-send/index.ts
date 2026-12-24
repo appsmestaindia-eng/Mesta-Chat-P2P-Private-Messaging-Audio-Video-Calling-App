@@ -6,6 +6,7 @@ import {
   isDeadToken,
   parseServiceAccount,
 } from '../_shared/fcm.ts';
+import { minutesInZone } from '../_shared/time.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -53,6 +54,8 @@ type Category =
   | 'story_like'
   | 'call'
   | 'call_end'
+  | 'group_call'
+  | 'group_call_end'
   | 'conversation_read'
   | 'invite'
   | 'ping'
@@ -316,8 +319,7 @@ Deno.serve(async (req) => {
 
   // The person the notification is *about*. A client may only ever speak for
   // itself; the database names the actor explicitly.
-  const actorId: string | null = caller?.id ?? body.actor_id ?? null;
-  const actorAvatar = await avatarOf(actorId);
+  let actorId: string | null = caller?.id ?? body.actor_id ?? null;
 
   // Read sync. When a user opens a conversation or marks it read, their other
   // devices clear the badge. This carries no message content by design.
@@ -338,7 +340,7 @@ Deno.serve(async (req) => {
         token: row.token,
         title: '',
         body: '',
-        data: { type: 'conversation_read', chatId, recipientId: userId },
+        data: { type: 'conversation_read', chatId, recipientId: caller.id },
         channelId: 'mesta_messages',
         priority: 'high',
         ttlSeconds: 3600,
@@ -356,6 +358,55 @@ Deno.serve(async (req) => {
       }
     }
     return json({ ok: true, delivered: readDelivered });
+  }
+
+  // A finished group call only has to stop the phones that are still ringing.
+  if (category === 'group_call_end') {
+    const endedId = body.call_id ?? body.callId ?? null;
+    if (!serverDispatch) return json({ error: 'Unauthorized' }, 401);
+    if (!endedId) return json({ error: 'call_id is required' }, 400);
+    const { data: gc } = await admin
+      .from('group_calls')
+      .select('id, conversation_id, status')
+      .eq('id', endedId)
+      .maybeSingle();
+    if (!gc || gc.status === 'active') return json({ ok: true, skipped: 'call-active' });
+    const { data: members } = await admin
+      .from('conversation_members')
+      .select('user_id')
+      .eq('conversation_id', gc.conversation_id);
+    const ids = (members ?? []).map((m) => m.user_id);
+    const config = await loadFcmConfig(admin);
+    if (!config || !ids.length) return json({ ok: true, delivered: 0 });
+    const { data: tokens } = await admin
+      .from('fcm_tokens')
+      .select('id, token, user_id')
+      .in('user_id', ids)
+      .is('revoked_at', null);
+    let stopped = 0;
+    for (const row of tokens ?? []) {
+      const result = await sendFcm(
+        config,
+        buildFcmMessage({
+          token: row.token,
+          title: '',
+          body: '',
+          data: {
+            type: 'call_ended',
+            callId: gc.id,
+            groupCallId: gc.id,
+            chatId: gc.conversation_id,
+            recipientId: row.user_id,
+          },
+          channelId: 'mesta_calls',
+          priority: 'high',
+          ttlSeconds: 60,
+          visibility: 'private',
+        }),
+      );
+      if (result.ok) stopped += 1;
+    }
+    return json({ ok: true, delivered: stopped });
   }
 
   const { data: keys } = await admin
@@ -406,6 +457,15 @@ Deno.serve(async (req) => {
   // FCM payload can name the sender separately from the notification title
   // (a group title is not a sender name).
   let pushSenderName = '';
+  // The message text on its own (no sender prefix), and the group's name.
+  let messagePreview = '';
+  let chatTitle = '';
+  // Set for text messages so the transient plaintext is wiped after dispatch.
+  let previewMessageId: string | null = null;
+  const clearPreview = async () => {
+    if (!previewMessageId) return;
+    await admin.from('messages').update({ preview_text: null }).eq('id', previewMessageId);
+  };
 
   if (body.message_id) {
     const { data: msg } = await admin
@@ -466,10 +526,17 @@ Deno.serve(async (req) => {
       .map((m) => m.user_id)
       .filter((id) => !vaulted.has(id));
 
+    previewMessageId = msg.preview_text != null ? msg.id : null;
     if (recipients.length === 0) {
+      await clearPreview();
       return json({ ok: true, skipped: 'secret-chat' });
     }
 
+    // The database trigger sends no actor, so blocks, contact mutes and the
+    // sender's picture would otherwise be lost on that path.
+    actorId = msg.sender_id;
+    messagePreview = plainPreview || described.phrase;
+    chatTitle = isGroup ? conv?.title || 'Group' : '';
     conversationId = conv?.id ?? null;
     isGroupChat = isGroup;
     messageId = msg.id;
@@ -626,6 +693,9 @@ Deno.serve(async (req) => {
 
     if (callRow.status === 'missed') {
       missedCall = true;
+      // Whoever noticed the timeout, the call belongs to the caller. Without
+      // this the callee's own cleanup hid their missed-call alert.
+      actorId = callRow.initiator_id;
       // A missed call is a real notification for the person who did not answer.
       recipients = callRow.callee_id ? [callRow.callee_id] : [];
       eventKey = `call:${callRow.id}:missed`;
@@ -811,7 +881,7 @@ Deno.serve(async (req) => {
   }
 
   const now = new Date();
-  const nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
+  const actorAvatar = await avatarOf(actorId);
   const summary = { sent: 0, skipped: 0, failed: 0, dismissed: 0 };
 
   // A dismissal carries no activity of its own — it only clears the tray.
@@ -919,6 +989,7 @@ Deno.serve(async (req) => {
         await skip('contact_muted');
         continue;
       }
+      const nowMinutes = minutesInZone(now, prefs.timezone);
       if (prefs.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
         await skip('do_not_disturb');
         continue;
@@ -1003,9 +1074,19 @@ Deno.serve(async (req) => {
     // must not be counted as having no device.
     const { data: fcmTokens } = await admin
       .from('fcm_tokens')
-      .select('id, token')
+      .select('id, token, device_id')
       .eq('user_id', userId)
-      .is('revoked_at', null);
+      .is('revoked_at', null)
+      .order('last_seen_at', { ascending: false });
+
+    // One push per phone: a rotated token can leave an older row behind.
+    const seenDevices = new Set<string>();
+    const deviceTokens = (fcmTokens ?? []).filter((row) => {
+      if (!row.device_id) return true;
+      if (seenDevices.has(row.device_id)) return false;
+      seenDevices.add(row.device_id);
+      return true;
+    });
 
     if (!subs?.length && !fcmTokens?.length) {
       await admin
@@ -1061,11 +1142,11 @@ Deno.serve(async (req) => {
         // numbers or booleans, and the app reads these keys verbatim.
         const pushType =
           category === 'call_end'
-            ? 'call_ended'
+            ? missedCall
+              ? 'missed_call'
+              : 'call_ended'
             : isCall
-              ? missedCall
-                ? 'missed_call'
-                : 'call'
+              ? 'call'
               : 'message';
         const isVideoCall = copy.pref === 'video_calls';
         let data: Record<string, string>;
@@ -1088,6 +1169,16 @@ Deno.serve(async (req) => {
             data.groupCallId = groupCallId;
             data.isGroup = 'true';
           }
+        } else if (pushType === 'missed_call') {
+          data = {
+            type: 'missed_call',
+            callId: callId ?? '',
+            chatId: conversationId ?? '',
+            title,
+            body,
+            url: copy.url,
+            recipientId: userId,
+          };
         } else if (pushType === 'call') {
           data = {
             type: 'call',
@@ -1124,6 +1215,9 @@ Deno.serve(async (req) => {
             // preview string as separate keys rather than parsing the title.
             senderName: pushSenderName,
             bodyPreview: body,
+            chatTitle: redacted ? '' : chatTitle,
+            messagePreview:
+              redacted || previewMode === 'encrypted' || !categoryPreview ? body : messagePreview,
             senderId: actorId ?? '',
             recipientId: userId,
             isGroup: isGroupChat ? 'true' : 'false',
@@ -1141,7 +1235,7 @@ Deno.serve(async (req) => {
           };
         }
 
-        for (const row of fcmTokens) {
+        for (const row of deviceTokens) {
           const message = buildFcmMessage({
             token: row.token,
             title,
@@ -1151,7 +1245,7 @@ Deno.serve(async (req) => {
             priority: 'high',
             // A call that arrives after it stopped ringing is worse than no
             // notification at all, so calls expire quickly.
-            ttlSeconds: isCall ? 30 : 86400,
+            ttlSeconds: isCall && pushType !== 'missed_call' ? 30 : 86400,
             tag: copy.tag,
             visibility: redacted || prefs.hide_content_on_lock_screen ? 'private' : 'public',
             sound: isCall ? 'ringtone' : 'default',
@@ -1236,5 +1330,6 @@ Deno.serve(async (req) => {
     else summary.failed += 1;
   }
 
+  await clearPreview();
   return json(summary);
 });

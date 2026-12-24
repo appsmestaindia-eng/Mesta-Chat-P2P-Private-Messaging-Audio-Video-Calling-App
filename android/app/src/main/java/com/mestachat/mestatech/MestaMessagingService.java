@@ -1,12 +1,13 @@
 package com.mestachat.mestatech;
 
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
-import android.os.Build;
+import android.service.notification.StatusBarNotification;
 import androidx.core.app.NotificationCompat;
-import androidx.core.app.RemoteInput;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
 import java.util.Map;
@@ -14,6 +15,8 @@ import org.json.JSONObject;
 
 /** Draws the data-only pushes sent by the push-send Edge Function. */
 public class MestaMessagingService extends FirebaseMessagingService {
+
+    private static final long RING_MS = 45_000;
 
     @Override
     public void onNewToken(String token) {
@@ -27,17 +30,42 @@ public class MestaMessagingService extends FirebaseMessagingService {
         NotificationChannels.create(this);
         NotificationManager manager = getSystemService(NotificationManager.class);
         String type = value(data, "type");
+        String callId = value(data, "callId");
 
-        if ("call_ended".equals(type)) {
-            manager.cancel("call:" + value(data, "callId"), 0);
-            manager.cancel("groupcall:" + value(data, "callId"), 0);
+        if ("call_ended".equals(type) || "missed_call".equals(type)) {
+            stopRinging(this, callId);
+            if ("missed_call".equals(type)) showPlain(manager, data, "missed:" + callId);
+            return;
+        }
+        if ("conversation_read".equals(type)) {
+            ChatNotifications.clear(this, value(data, "chatId"));
             return;
         }
         if ("call".equals(type)) {
             showCall(manager, data);
-        } else {
-            showMessage(manager, data);
+            return;
         }
+
+        String chatId = value(data, "chatId");
+        String messageId = value(data, "messageId");
+        if (!messageId.isEmpty() && !chatId.isEmpty()) {
+            if (!ChatNotifications.firstSight(this, messageId)) return;
+            // The chat on screen already shows the message.
+            if (MainActivity.isForeground() && chatId.equals(MainActivity.openChat())) return;
+            ChatNotifications.add(this, data);
+            return;
+        }
+        String id = value(data, "eventId");
+        showPlain(manager, data, "event:" + (id.isEmpty() ? String.valueOf(System.currentTimeMillis()) : id));
+    }
+
+    private void showPlain(NotificationManager manager, Map<String, String> data, String tag) {
+        String url = value(data, "url").isEmpty() ? "/app" : value(data, "url");
+        NotificationCompat.Builder builder = base(NotificationChannels.MESSAGES, data)
+            .setContentIntent(ChatNotifications.action(
+                this, "open", ChatNotifications.json("url", url), tag, false));
+        if ("true".equals(data.get("silent"))) builder.setSilent(true);
+        manager.notify(tag, 0, builder.build());
     }
 
     private void showCall(NotificationManager manager, Map<String, String> data) {
@@ -47,40 +75,55 @@ public class MestaMessagingService extends FirebaseMessagingService {
         boolean isGroup = !value(data, "groupCallId").isEmpty();
         String callId = value(data, "callId");
         String tag = (isGroup ? "groupcall:" : "call:") + callId;
-        String open = json("url", isGroup ? "/app/chats/" + value(data, "chatId") : "/app/calls");
+        String open = ChatNotifications.json("url", isGroup ? "/app/chats/" + value(data, "chatId") : "/app/calls");
+
+        Intent screen = new Intent(this, IncomingCallActivity.class)
+            .setData(Uri.parse("mesta://ring/" + Uri.encode(tag)))
+            .putExtra("tag", tag)
+            .putExtra("callId", callId)
+            .putExtra("title", value(data, "title"))
+            .putExtra("body", value(data, "body"))
+            .putExtra("isGroup", isGroup)
+            .putExtra("accept", callJson("accept", data, isGroup))
+            .putExtra("reject", callJson("reject", data, isGroup))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent fullScreen = PendingIntent.getActivity(
+            this, 0, screen, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         NotificationCompat.Builder builder = base(NotificationChannels.CALLS, data)
             .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setTimeoutAfter(45_000)
-            .setContentIntent(action("open", open, tag, false))
-            .addAction(0, isGroup ? "Join" : "Accept",
-                action("call", callJson("accept", data, isGroup), tag, false))
-            .addAction(0, isGroup ? "Dismiss" : "Decline",
-                action("call", callJson("reject", data, isGroup), tag, false));
-        manager.notify(tag, 0, builder.build());
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setTimeoutAfter(RING_MS)
+            .setFullScreenIntent(fullScreen, true)
+            .setContentIntent(ChatNotifications.action(this, "open", open, tag, false))
+            .addAction(0, isGroup ? "Join" : "Accept", ChatNotifications.action(
+                this, "call", callJson("accept", data, isGroup), tag, false))
+            .addAction(0, isGroup ? "Dismiss" : "Decline", ChatNotifications.action(
+                this, "call", callJson("reject", data, isGroup), tag, false));
+        Notification notification = builder.build();
+        // Repeats the ringtone until the call is answered, declined or times out.
+        notification.flags |= Notification.FLAG_INSISTENT;
+        manager.notify(tag, 0, notification);
     }
 
-    private void showMessage(NotificationManager manager, Map<String, String> data) {
-        String chatId = value(data, "chatId");
-        String messageId = value(data, "messageId");
-        String tag = "msg:" + (messageId.isEmpty() ? String.valueOf(System.currentTimeMillis()) : messageId);
-        String url = value(data, "url").isEmpty() ? "/app" : value(data, "url");
+    static void stopRinging(Context context, String callId) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        manager.cancel("call:" + callId, 0);
+        manager.cancel("groupcall:" + callId, 0);
+        IncomingCallActivity.dismiss(callId);
+    }
 
-        NotificationCompat.Builder builder = base(NotificationChannels.MESSAGES, data)
-            .setContentIntent(action("open", json("url", url), tag, false));
-
-        // Only real messages can be replied to; a locked account gets no actions.
-        if (!messageId.isEmpty() && !chatId.isEmpty() && !"true".equals(data.get("redacted"))) {
-            RemoteInput input = new RemoteInput.Builder(NotificationActionActivity.REPLY_KEY)
-                .setLabel("Reply")
-                .build();
-            builder.addAction(new NotificationCompat.Action.Builder(
-                    0, "Reply", action("reply", json("conversationId", chatId), tag, true))
-                .addRemoteInput(input)
-                .build());
+    /** The open app shows its own call screen, so every ringing alert goes. */
+    static void stopAllRinging(Context context) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        for (StatusBarNotification item : manager.getActiveNotifications()) {
+            String tag = item.getTag();
+            if (tag != null && (tag.startsWith("call:") || tag.startsWith("groupcall:"))) {
+                manager.cancel(tag, item.getId());
+            }
         }
-        if ("true".equals(data.get("silent"))) builder.setSilent(true);
-        manager.notify(tag, 0, builder.build());
     }
 
     private NotificationCompat.Builder base(String channel, Map<String, String> data) {
@@ -92,27 +135,9 @@ public class MestaMessagingService extends FirebaseMessagingService {
             .setAutoCancel(true);
     }
 
-    private PendingIntent action(String kind, String payload, String tag, boolean mutable) {
-        Intent intent = new Intent(this, NotificationActionActivity.class)
-            // A unique data URI keeps one button's extras from replacing another's.
-            .setData(Uri.parse("mesta://action/" + Uri.encode(tag) + "/" + kind + "/" + payload.hashCode()))
-            .putExtra("kind", kind)
-            .putExtra("payload", payload)
-            .putExtra("tag", tag)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (!mutable) flags |= PendingIntent.FLAG_IMMUTABLE;
-        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
-        return PendingIntent.getActivity(this, 0, intent, flags);
-    }
-
     private static String value(Map<String, String> data, String key) {
         String value = data.get(key);
         return value == null ? "" : value;
-    }
-
-    private static String json(String key, String value) {
-        return "{" + JSONObject.quote(key) + ":" + JSONObject.quote(value) + "}";
     }
 
     private static String callJson(String action, Map<String, String> data, boolean isGroup) {

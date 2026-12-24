@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesta Chat</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+         justify-content: center; gap: 16px; font-family: system-ui, sans-serif; background: #0f0f0f; color: #f5f5f5; }
+  button { font: inherit; padding: 12px 32px; border: 0; border-radius: 24px; background: #f5f5f5; color: #0f0f0f; }
+</style>
+</head>
+<body>
+  <p>No internet connection</p>
+  <p>Mesta Chat will open when you are back online.</p>
+  <button id="retry">Retry</button>
+  <script>
+    var target = new URLSearchParams(location.search).get('to') || '';
+    function open() { if (/^https:\/\//.test(target)) location.replace(target); }
+    document.getElementById('retry').onclick = open;
+    window.addEventListener('online', open);
+    setInterval(function () {
+      if (/^https:\/\//.test(target)) fetch(target, { mode: 'no-cors', cache: 'no-store' }).then(open, function () {});
+    }, 5000);
+  </script>
+</body>
+</html>

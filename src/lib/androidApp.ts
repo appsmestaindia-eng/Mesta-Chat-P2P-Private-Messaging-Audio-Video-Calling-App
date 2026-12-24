@@ -7,6 +7,9 @@ interface AndroidBridge {
   takeAction?: (kind: string) => string | null;
   startScreenShare?: () => void;
   stopScreenShare?: () => void;
+  replyResult?: (conversationId: string, text: string, sent: boolean) => void;
+  actionDone?: () => void;
+  setOpenChat?: (conversationId: string) => void;
 }
 
 function bridge(): AndroidBridge | null {
@@ -24,17 +27,34 @@ export function onNativeAction(
   handler: (payload: Record<string, unknown>) => void,
 ): () => void {
   const take = () => {
-    const raw = bridge()?.takeAction?.(kind);
-    if (!raw) return;
-    try {
-      handler(JSON.parse(raw) as Record<string, unknown>);
-    } catch {
-      // A malformed action is dropped.
+    // Several replies can be waiting. The limit guards against a broken bridge.
+    for (let i = 0; i < 20; i += 1) {
+      const raw = bridge()?.takeAction?.(kind);
+      if (!raw) return;
+      try {
+        handler(JSON.parse(raw) as Record<string, unknown>);
+      } catch {
+        // A malformed action is dropped.
+      }
     }
   };
   window.addEventListener('mesta:native-action', take);
   take();
   return () => window.removeEventListener('mesta:native-action', take);
+}
+
+/** Tells the notification whether a reply typed into it was sent. */
+export function reportReply(conversationId: string, text: string, sent: boolean): void {
+  bridge()?.replyResult?.(conversationId, text, sent);
+}
+
+export function reportActionDone(): void {
+  bridge()?.actionDone?.();
+}
+
+/** The chat on screen needs no notification; pass '' on leaving it. */
+export function setOpenChat(conversationId: string): void {
+  bridge()?.setOpenChat?.(conversationId);
 }
 
 /** Android WebView has no getDisplayMedia, so build one from native frames. */
