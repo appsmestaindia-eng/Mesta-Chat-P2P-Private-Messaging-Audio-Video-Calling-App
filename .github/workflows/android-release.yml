@@ -81,5 +81,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mesta-chat-release-apk
-          path: android/app/build/outputs/apk/release/app-release.apk
+          
           if-no-files-found: error
+          path: android/app/build/outputs/apk/release/*.apk
