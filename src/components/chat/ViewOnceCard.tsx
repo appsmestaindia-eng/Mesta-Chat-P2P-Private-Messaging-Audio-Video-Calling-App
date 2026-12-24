@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Eye, EyeOff, Loader2, Lock, ShieldAlert } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Loader2, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/db/supabase';
 import {
   fetchPeekStatus,
   hasViewedPeek,
+  isViewOnceExpired,
   openPeek,
   peekTypeLabel,
+  purgeExpiredPeeks,
   revokePeek,
+  viewOnceExpiryLabel,
   type PeekContent,
   type PeekStatusRow,
 } from '@/services/peek';
-import { MestaPeekViewer } from './MestaPeekViewer';
+import { ViewOnceViewer } from './ViewOnceViewer';
 import type { MediaMeta, MessageType } from '@/types/types';
 import { cn } from '@/lib/utils';
 
-interface MestaPeekCardProps {
+interface ViewOnceCardProps {
   messageId: string;
   conversationId: string;
   msgType: MessageType;
@@ -37,21 +40,27 @@ function formatSize(bytes: number | null | undefined): string {
 /** Maps the server's refusal codes onto something a person can act on. */
 function describeOpenError(message: string): { text: string; blocked: boolean } {
   if (message.includes('ALREADY_OPENED')) {
-    return { text: 'This Peek was already opened on another device.', blocked: true };
+    return { text: 'This View Once message was already opened on another device.', blocked: true };
+  }
+  if (message.includes('EXPIRED')) {
+    return { text: 'This View Once message expired before it was opened.', blocked: true };
   }
   if (message.includes('REVOKED')) {
-    return { text: 'The sender cancelled this Peek before it was opened.', blocked: true };
+    return { text: 'The sender cancelled this View Once message before it was opened.', blocked: true };
   }
   if (message.includes('NOT_A_MEMBER')) {
     return { text: 'You are no longer part of this conversation.', blocked: true };
   }
+  if (message.includes('NOT_FOUND')) {
+    return { text: 'This View Once message is no longer available.', blocked: true };
+  }
   if (message.includes('MEDIA_UNAVAILABLE')) {
     return { text: 'The file could not be prepared. Ask the sender to send it again.', blocked: true };
   }
-  return { text: message || 'The Peek could not be opened.', blocked: false };
+  return { text: message || 'The View Once message could not be opened.', blocked: false };
 }
 
-export function MestaPeekCard({
+export function ViewOnceCard({
   messageId,
   conversationId,
   msgType,
@@ -59,7 +68,7 @@ export function MestaPeekCard({
   isOwn,
   senderName,
   currentUserId,
-}: MestaPeekCardProps) {
+}: ViewOnceCardProps) {
   const [state, setState] = useState<RecipientState>(isOwn ? 'unopened' : 'checking');
   const [opening, setOpening] = useState(false);
   const [content, setContent] = useState<PeekContent | null>(null);
@@ -67,10 +76,27 @@ export function MestaPeekCard({
   const [status, setStatus] = useState<PeekStatusRow[]>([]);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [revoking, setRevoking] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const contentRef = useRef<PeekContent | null>(null);
 
   const typeLabel = peekTypeLabel(msgType);
   const sizeLabel = formatSize(meta?.size);
+  const expiresAt = meta?.peekExpiresAt ?? null;
+  const expired = isViewOnceExpired(expiresAt, now);
+  const expiryLabel = viewOnceExpiryLabel(expiresAt, now);
+
+  // The countdown only has to be roughly right, so a slow tick is enough.
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [expiresAt]);
+
+  // Sweeps anything whose timer ran out unread. Throttled inside the service, so
+  // every card on screen can ask without hammering the function.
+  useEffect(() => {
+    void purgeExpiredPeeks();
+  }, []);
 
   const refreshStatus = useCallback(async () => {
     if (!isOwn) return;
@@ -125,7 +151,7 @@ export function MestaPeekCard({
   useEffect(() => () => releaseContent(), [releaseContent]);
 
   const handleOpen = async () => {
-    if (opening || state !== 'unopened') return;
+    if (opening || state !== 'unopened' || expired) return;
     setOpening(true);
     setError(null);
     try {
@@ -159,13 +185,13 @@ export function MestaPeekCard({
     try {
       await revokePeek(messageId);
       setState('revoked');
-      toast.success('Peek cancelled. Nobody can open it now.');
+      toast.success('View Once cancelled. Nobody can open it now.');
     } catch (err) {
       const message = err instanceof Error ? err.message : '';
       toast.error(
         message.includes('ALREADY_VIEWED')
-          ? 'Someone already opened this Peek, so it cannot be cancelled.'
-          : 'The Peek could not be cancelled.',
+          ? 'Someone already opened this View Once message, so it cannot be cancelled.'
+          : 'The View Once message could not be cancelled.',
       );
       void refreshStatus();
     } finally {
@@ -191,10 +217,10 @@ export function MestaPeekCard({
   const header = (
     <div className="flex items-center gap-2.5">
       <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-full', iconShell)}>
-        <Lock className="h-4 w-4" />
+        <Eye className="h-4 w-4" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className={cn('block truncate text-sm font-semibold', titleColor)}>Mesta Peek</span>
+        <span className={cn('block truncate text-sm font-semibold', titleColor)}>View Once</span>
         <span className={cn('block truncate text-[11px]', mutedColor)}>
           {[typeLabel, sizeLabel].filter(Boolean).join(' · ')}
         </span>
@@ -224,14 +250,20 @@ export function MestaPeekCard({
               <Eye className="h-3.5 w-3.5 shrink-0" />
               Viewed by {viewedCount} of {totalRecipients}
             </>
+          ) : expired ? (
+            <>
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              Expired — nobody opened it
+            </>
           ) : (
             <>
               <EyeOff className="h-3.5 w-3.5 shrink-0" />
               Not yet viewed
+              {expiryLabel ? ` · ${expiryLabel}` : ''}
             </>
           )}
         </div>
-        {!cancelled && viewedCount === 0 && (
+        {!cancelled && !expired && viewedCount === 0 && (
           <button
             type="button"
             onClick={() => void handleRevoke()}
@@ -244,7 +276,7 @@ export function MestaPeekCard({
             )}
           >
             {revoking ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-            {confirmRevoke ? 'Tap again to cancel' : 'Cancel Peek'}
+            {confirmRevoke ? 'Tap again to cancel' : 'Cancel View Once'}
           </button>
         )}
       </div>
@@ -253,14 +285,15 @@ export function MestaPeekCard({
 
   // ---- Recipient view ----------------------------------------------------
   const spent = state === 'opened' || state === 'blocked';
+  const unavailable = spent || expired;
 
   return (
     <>
       <button
         type="button"
         onClick={() => void handleOpen()}
-        disabled={spent || opening || state === 'checking'}
-        className={cn(shell, spent ? 'cursor-default opacity-80' : 'hover:bg-muted/60')}
+        disabled={unavailable || opening || state === 'checking'}
+        className={cn(shell, unavailable ? 'cursor-default opacity-80' : 'hover:bg-muted/60')}
       >
         {header}
         <div className={cn('mt-2 flex items-center gap-1.5 text-[11px] font-medium', mutedColor)}>
@@ -277,7 +310,12 @@ export function MestaPeekCard({
           ) : state === 'opened' ? (
             <>
               <EyeOff className="h-3.5 w-3.5 shrink-0" />
-              Opened — this Peek is used
+              Opened — this View Once is used
+            </>
+          ) : expired ? (
+            <>
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              Expired — never opened
             </>
           ) : state === 'blocked' ? (
             <>
@@ -288,6 +326,7 @@ export function MestaPeekCard({
             <>
               <Eye className="h-3.5 w-3.5 shrink-0" />
               Tap to view once
+              {expiryLabel ? ` · ${expiryLabel}` : ''}
             </>
           )}
         </div>
@@ -300,7 +339,7 @@ export function MestaPeekCard({
       </button>
 
       {content && (
-        <MestaPeekViewer
+        <ViewOnceViewer
           content={content}
           msgType={msgType}
           senderName={senderName}

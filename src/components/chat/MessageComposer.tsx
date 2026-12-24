@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } fro
 import {
   Camera,
   Clock,
+  Eye,
   Loader2,
   Lock,
   MapPin,
@@ -41,7 +42,7 @@ import { InAppCamera } from './InAppCamera';
 import { encryptLocation, type LocationPayload } from '@/lib/location';
 import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
 import { uploadEncryptedMedia } from '@/services/storage';
-import { sendPeek } from '@/services/peek';
+import { sendPeek, VIEW_ONCE_EXPIRY_OPTIONS } from '@/services/peek';
 import { fetchDirectPeer } from '@/services/api';
 import { isOnline, waitForOnline } from '@/lib/presence';
 import { DIRECT_LIMIT } from '@/lib/p2pTransfer';
@@ -93,8 +94,10 @@ export function MessageComposer({
   const [cameraOpen, setCameraOpen] = useState(false);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
-  /** Mesta Peek: the next message can be opened exactly once. */
+  /** View Once: the next message can be opened exactly once. */
   const [peekMode, setPeekMode] = useState(false);
+  /** Self-destruct timer for an unread View Once message, in seconds. */
+  const [peekExpiry, setPeekExpiry] = useState<number | null>(null);
   const longPressTimer = useRef<number | null>(null);
   const longPressFired = useRef(false);
 
@@ -207,13 +210,15 @@ export function MessageComposer({
           msgType: 'text',
           text: body,
           replyToId: replyTo?.id ?? null,
+          expiresInSeconds: peekExpiry,
         });
         setText('');
         onCancelReply();
         setPeekMode(false);
+        setPeekExpiry(null);
         onSent(row);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'The Peek could not be sent.');
+        toast.error(err instanceof Error ? err.message : 'The View Once message could not be sent.');
       } finally {
         setSending(false);
       }
@@ -389,6 +394,7 @@ export function MessageComposer({
         text: captionText,
         file,
         replyToId: replyTo?.id ?? null,
+        expiresInSeconds: peekExpiry,
       });
       onSent(row);
       return row;
@@ -497,13 +503,15 @@ export function MessageComposer({
           file: pendingVoice.file,
           mediaMeta: { duration: pendingVoice.duration },
           replyToId: replyTo?.id ?? null,
+          expiresInSeconds: peekExpiry,
         });
         onSent(row);
         onCancelReply();
         discardVoice();
         setPeekMode(false);
+        setPeekExpiry(null);
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'The Peek could not be sent.');
+        toast.error(err instanceof Error ? err.message : 'The View Once message could not be sent.');
       } finally {
         setUploading(false);
       }
@@ -657,22 +665,46 @@ export function MessageComposer({
       )}
 
       {peekMode && (
-        <div className="flex items-center gap-2 border-b border-border bg-accent/10 px-4 py-2 md:px-6">
-          <Lock className="h-4 w-4 shrink-0 text-accent" />
-          <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
-            <span className="font-semibold">Mesta Peek is on.</span> The recipient can open this
-            once, then it is gone.
-          </p>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 shrink-0"
-            onClick={() => setPeekMode(false)}
-            aria-label="Turn off Mesta Peek"
-          >
-            <X className="h-4 w-4" />
-          </Button>
+        <div className="border-b border-border bg-accent/10 px-4 py-2 md:px-6">
+          <div className="flex items-center gap-2">
+            <Eye className="h-4 w-4 shrink-0 text-accent" />
+            <p className="min-w-0 flex-1 text-xs leading-relaxed text-foreground">
+              <span className="font-semibold">View Once is on.</span> The recipient can open this
+              once, then it is gone.
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0"
+              onClick={() => {
+                setPeekMode(false);
+                setPeekExpiry(null);
+              }}
+              aria-label="Turn off View Once"
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-6">
+            <span className="text-[11px] text-muted-foreground">If unopened, delete after</span>
+            {VIEW_ONCE_EXPIRY_OPTIONS.map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                onClick={() => setPeekExpiry(option.seconds)}
+                aria-pressed={peekExpiry === option.seconds}
+                className={cn(
+                  'h-7 rounded-full border px-2.5 text-[11px] font-medium transition-colors',
+                  peekExpiry === option.seconds
+                    ? 'border-accent bg-accent text-accent-foreground'
+                    : 'border-border text-muted-foreground hover:bg-muted',
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -760,11 +792,11 @@ export function MessageComposer({
                     : 'border-border hover:bg-muted',
                 )}
               >
-                <Lock
+                <Eye
                   className={cn('h-4 w-4 shrink-0', peekMode ? 'text-accent' : 'text-muted-foreground')}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-semibold text-foreground">Mesta Peek</span>
+                  <span className="block text-xs font-semibold text-foreground">View Once</span>
                   <span className="block text-[11px] text-muted-foreground">
                     {peekMode ? 'Opens once, then it is gone' : 'Send as a normal attachment'}
                   </span>
@@ -784,7 +816,7 @@ export function MessageComposer({
               </Button>
               <Button type="button" onClick={() => void sendMedia()} disabled={uploading}>
                 {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                {peekMode ? 'Send Peek' : 'Send'}
+                {peekMode ? 'Send View Once' : 'Send'}
               </Button>
               </div>
             </div>
@@ -845,8 +877,8 @@ export function MessageComposer({
               </span>
               {peekMode ? (
                 <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] font-semibold text-accent">
-                  <Lock className="h-3 w-3" />
-                  Mesta Peek
+                  <Eye className="h-3 w-3" />
+                  View Once
                 </span>
               ) : (
                 <span className="ed-meta">Voice message ready</span>
@@ -939,6 +971,24 @@ export function MessageComposer({
                   <Paperclip className="h-4 w-4 text-muted-foreground" />
                   Attachments
                 </button>
+                <div className="my-1 h-px bg-border" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    setPeekMode((value) => !value);
+                  }}
+                  aria-pressed={peekMode}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-sm transition-colors hover:bg-muted"
+                >
+                  <Eye className="h-4 w-4 text-accent" />
+                  <span className="min-w-0 flex-1 text-left">View Once</span>
+                  {peekMode && (
+                    <span className="shrink-0 rounded-full bg-accent px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent-foreground">
+                      On
+                    </span>
+                  )}
+                </button>
               </PopoverContent>
             </Popover>
 
@@ -974,22 +1024,6 @@ export function MessageComposer({
             </div>
           </PopoverContent>
         </Popover>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className={cn(
-            'h-11 w-11 shrink-0',
-            peekMode && 'bg-accent text-accent-foreground hover:bg-accent/90 hover:text-accent-foreground',
-          )}
-          onClick={() => setPeekMode((value) => !value)}
-          disabled={recording}
-          aria-pressed={peekMode}
-          aria-label={peekMode ? 'Turn off Mesta Peek' : 'Turn on Mesta Peek'}
-        >
-          <Lock className="h-5 w-5" />
-        </Button>
 
         <Textarea
           ref={textareaRef}

@@ -5,7 +5,7 @@ import { peekTypeLabel, type PeekContent } from '@/services/peek';
 import type { MessageType } from '@/types/types';
 import { cn } from '@/lib/utils';
 
-interface MestaPeekViewerProps {
+interface ViewOnceViewerProps {
   content: PeekContent;
   msgType: MessageType;
   senderName: string;
@@ -84,7 +84,7 @@ function VoicePlayer({ url }: { url: string }) {
  * is revoked and the blob dropped the moment the viewer closes, so nothing is
  * left behind for the history list to reopen.
  */
-export function MestaPeekViewer({ content, msgType, senderName, onClose }: MestaPeekViewerProps) {
+export function ViewOnceViewer({ content, msgType, senderName, onClose }: ViewOnceViewerProps) {
   const [captureBlocked] = useState(() => secureModeSupported());
 
   // Native capture block for as long as the content is on screen.
@@ -94,7 +94,7 @@ export function MestaPeekViewer({ content, msgType, senderName, onClose }: Mesta
   }, []);
 
   // Escape closes, but only through the same path as the button so the caller
-  // always learns the Peek is spent.
+  // always learns the message is spent.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -110,7 +110,7 @@ export function MestaPeekViewer({ content, msgType, senderName, onClose }: Mesta
     <div className="fixed inset-0 z-[100] flex flex-col bg-black">
       <div className="flex shrink-0 items-center gap-3 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-white">Mesta Peek</p>
+          <p className="truncate text-sm font-semibold text-white">View Once</p>
           <p className="truncate text-xs text-white/60">
             {peekTypeLabel(msgType)} from {senderName}
           </p>
@@ -137,7 +137,7 @@ export function MestaPeekViewer({ content, msgType, senderName, onClose }: Mesta
         {msgType === 'image' && content.url && (
           <img
             src={content.url}
-            alt="Mesta Peek photo"
+            alt="View Once photo"
             className="max-h-full max-w-full rounded-lg object-contain"
           />
         )}
@@ -164,7 +164,7 @@ export function MestaPeekViewer({ content, msgType, senderName, onClose }: Mesta
             {content.url && (
               <a
                 href={content.url}
-                download={meta?.name ?? 'mesta-peek-file'}
+                download={meta?.name ?? 'view-once-file'}
                 className="mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black transition-opacity hover:opacity-90"
               >
                 <Download className="h-4 w-4" />
@@ -185,7 +185,7 @@ export function MestaPeekViewer({ content, msgType, senderName, onClose }: Mesta
             )}
             <p className="text-[11px] leading-relaxed text-white/70">
               {captureBlocked
-                ? 'Screen capture is blocked while this Peek is open. Recording with another camera is still possible.'
+                ? 'Screen capture is blocked while this View Once message is open. Recording with another camera is still possible.'
                 : 'This browser cannot block screen capture. Avoid screenshots and screen recording — they are not prevented here.'}
             </p>
           </div>
@@ -197,7 +197,7 @@ export function MestaPeekViewer({ content, msgType, senderName, onClose }: Mesta
               'transition-transform active:scale-[0.99]',
             )}
           >
-            Done — this Peek is now used
+            Done — this View Once message is now used
           </button>
         </div>
       </div>

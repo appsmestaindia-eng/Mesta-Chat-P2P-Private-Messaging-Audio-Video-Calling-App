@@ -56,9 +56,20 @@ Deno.serve(async (req) => {
   if (error) return json({ error: error.message }, 409);
 
   const row = (Array.isArray(data) ? data[0] : data) as
-    | { ciphertext: string; iv: string; media_path: string | null; media_meta: unknown }
+    | {
+        status: string;
+        ciphertext: string | null;
+        iv: string | null;
+        media_path: string | null;
+        media_meta: unknown;
+      }
     | undefined;
   if (!row) return json({ error: 'NOT_FOUND' }, 404);
+
+  // An expired message is destroyed by the claim itself, so the refusal arrives
+  // as a status rather than an exception.
+  if (row.status !== 'OK') return json({ error: row.status }, 409);
+  if (!row.ciphertext || !row.iv) return json({ error: 'NOT_FOUND' }, 404);
 
   let mediaUrl: string | null = null;
   if (row.media_path) {

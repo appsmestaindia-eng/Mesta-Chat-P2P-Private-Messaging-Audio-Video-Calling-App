@@ -8,11 +8,24 @@ import type { MediaMeta, Message, MessageType } from '@/types/types';
  * The label that stands in for the content on the message row. It is encrypted
  * with the conversation key like any other body, so the thread, the conversation
  * list and push notifications can render something without ever holding the
- * Peek itself.
+ * View Once content itself.
  */
-export const PEEK_LABEL = 'Mesta Peek';
+export const PEEK_LABEL = 'View Once';
 
 export const PEEK_TYPES: MessageType[] = ['text', 'voice', 'image', 'video', 'document'];
+
+/** How long an unread View Once message survives before it self-destructs. */
+export interface ViewOnceExpiryOption {
+  seconds: number | null;
+  label: string;
+}
+
+export const VIEW_ONCE_EXPIRY_OPTIONS: ViewOnceExpiryOption[] = [
+  { seconds: null, label: 'No timer' },
+  { seconds: 60 * 60, label: '1 hour' },
+  { seconds: 24 * 60 * 60, label: '24 hours' },
+  { seconds: 7 * 24 * 60 * 60, label: '7 days' },
+];
 
 export interface PeekSendInput {
   conversationId: string;
@@ -22,11 +35,22 @@ export interface PeekSendInput {
   file?: File | null;
   mediaMeta?: MediaMeta;
   replyToId?: string | null;
+  /** Self-destruct timer for an unread message. Null means it never expires. */
+  expiresInSeconds?: number | null;
 }
 
 /** Creates the thread row and the sealed payload together, server-side. */
 export async function sendPeek(input: PeekSendInput): Promise<Message> {
-  const { conversationId, userId, msgType, text = '', file = null, mediaMeta = {}, replyToId = null } = input;
+  const {
+    conversationId,
+    userId,
+    msgType,
+    text = '',
+    file = null,
+    mediaMeta = {},
+    replyToId = null,
+    expiresInSeconds = null,
+  } = input;
 
   const payload = await encryptMessage(conversationId, text);
   const label = await encryptMessage(conversationId, PEEK_LABEL);
@@ -50,6 +74,11 @@ export async function sendPeek(input: PeekSendInput): Promise<Message> {
     height: sealedMeta.height,
   };
 
+  const expiresAt =
+    expiresInSeconds && expiresInSeconds > 0
+      ? new Date(Date.now() + expiresInSeconds * 1000).toISOString()
+      : undefined;
+
   const { data, error } = await supabase.rpc('peek_send', {
     p_conversation_id: conversationId,
     p_msg_type: msgType,
@@ -62,16 +91,17 @@ export async function sendPeek(input: PeekSendInput): Promise<Message> {
     p_display_meta: displayMeta as unknown as Json,
     p_reply_to_id: replyToId ?? undefined,
     p_preview_text: PEEK_LABEL,
+    p_expires_at: expiresAt,
   });
 
   if (error) throw new Error(error.message);
-  if (!data) throw new Error('The Peek could not be stored.');
+  if (!data) throw new Error('The View Once message could not be stored.');
   return data as unknown as Message;
 }
 
 export interface PeekContent {
   text: string;
-  /** Object URL for the decrypted file, or null for a text-only Peek. */
+  /** Object URL for the decrypted file, or null for a text-only message. */
   url: string | null;
   meta: MediaMeta | null;
   blob: Blob | null;
@@ -87,13 +117,13 @@ async function readFunctionError(error: unknown): Promise<string> {
       // The body was not JSON; fall back to the transport message.
     }
   }
-  return error instanceof Error ? error.message : 'The Peek could not be opened.';
+  return error instanceof Error ? error.message : 'The View Once message could not be opened.';
 }
 
 /**
- * Claims the Peek and returns its content. The claim is committed by the server
- * before any bytes come back, so a second call — from this device or another —
- * is rejected no matter what the UI does.
+ * Claims the message and returns its content. The claim is committed by the
+ * server before any bytes come back, so a second call — from this device or
+ * another — is rejected no matter what the UI does.
  */
 export async function openPeek(messageId: string, conversationId: string): Promise<PeekContent> {
   const { data, error } = await supabase.functions.invoke('peek-open', {
@@ -107,7 +137,7 @@ export async function openPeek(messageId: string, conversationId: string): Promi
     media_url?: string | null;
     media_meta?: MediaMeta | null;
   } | null;
-  if (!payload?.ciphertext || !payload.iv) throw new Error('The Peek came back empty.');
+  if (!payload?.ciphertext || !payload.iv) throw new Error('The View Once message came back empty.');
 
   const text = await decryptMessage(conversationId, payload.ciphertext, payload.iv);
   const meta = payload.media_meta ?? null;
@@ -157,4 +187,47 @@ export function peekTypeLabel(msgType: MessageType): string {
   if (msgType === 'video') return 'Video';
   if (msgType === 'document') return 'File';
   return 'Text';
+}
+
+/** True once the self-destruct deadline has passed. */
+export function isViewOnceExpired(expiresAt: string | null | undefined, now = Date.now()): boolean {
+  if (!expiresAt) return false;
+  const deadline = new Date(expiresAt).getTime();
+  return Number.isFinite(deadline) && deadline <= now;
+}
+
+/** Remaining time before an unread message self-destructs, or null without a timer. */
+export function viewOnceExpiryLabel(
+  expiresAt: string | null | undefined,
+  now = Date.now(),
+): string | null {
+  if (!expiresAt) return null;
+  const deadline = new Date(expiresAt).getTime();
+  if (!Number.isFinite(deadline)) return null;
+  const remaining = deadline - now;
+  if (remaining <= 0) return 'Expired';
+  const minutes = Math.ceil(remaining / 60000);
+  if (minutes < 60) return `Expires in ${minutes}m`;
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 24) return `Expires in ${hours}h`;
+  return `Expires in ${Math.ceil(hours / 24)}d`;
+}
+
+let lastPurgeAt = 0;
+const PURGE_INTERVAL_MS = 5 * 60 * 1000;
+
+/**
+ * Destroys View Once messages whose timer ran out before anyone opened them.
+ * Throttled per session and never awaited by the thread, so a slow sweep cannot
+ * hold up the chat.
+ */
+export async function purgeExpiredPeeks(): Promise<void> {
+  const now = Date.now();
+  if (now - lastPurgeAt < PURGE_INTERVAL_MS) return;
+  lastPurgeAt = now;
+  try {
+    await supabase.functions.invoke('peek-purge', { body: {} });
+  } catch {
+    // A failed sweep must never surface in the chat.
+  }
 }

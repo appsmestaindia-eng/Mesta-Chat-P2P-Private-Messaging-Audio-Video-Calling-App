@@ -21,7 +21,7 @@ import { EDIT_WINDOW_MS } from '@/services/api';
 import type { MediaMeta, Message, MessageReaction, MessageType } from '@/types/types';
 import { LocationMessageBubble } from './LocationMessageBubble';
 import { EncryptedMedia } from './EncryptedMedia';
-import { MestaPeekCard } from './MestaPeekCard';
+import { ViewOnceCard } from './ViewOnceCard';
 import { LocalFileMessage } from './LocalFileMessage';
 
 export const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
@@ -431,7 +431,7 @@ export function MessageBubble({
 
           {isPeek && !message.deleted_for_everyone && (
             <div className="mb-1.5">
-              <MestaPeekCard
+              <ViewOnceCard
                 messageId={message.id}
                 conversationId={message.conversation_id}
                 msgType={message.msg_type}

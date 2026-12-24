@@ -136,7 +136,7 @@ export async function uploadEncryptedMedia(
 }
 
 /**
- * Mesta Peek media goes to its own private bucket. The `media` bucket is public,
+ * View Once media goes to its own private bucket. The `media` bucket is public,
  * so an object URL there would hand the ciphertext to anyone holding the link —
  * which would make the one-time rule meaningless.
  */

@@ -2172,6 +2172,7 @@ export type Database = {
           ciphertext: string
           conversation_id: string
           created_at: string
+          expires_at: string | null
           iv: string
           media_meta: Json | null
           media_path: string | null
@@ -2184,6 +2185,7 @@ export type Database = {
           ciphertext: string
           conversation_id: string
           created_at?: string
+          expires_at?: string | null
           iv: string
           media_meta?: Json | null
           media_path?: string | null
@@ -2195,6 +2197,7 @@ export type Database = {
           ciphertext?: string
           conversation_id?: string
           created_at?: string
+          expires_at?: string | null
           iv?: string
           media_meta?: Json | null
           media_path?: string | null
@@ -4684,12 +4687,19 @@ export type Database = {
           media_path: string
         }[]
       }
+      peek_purge_expired: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          media_path: string
+        }[]
+      }
       peek_revoke: { Args: { p_message_id: string }; Returns: boolean }
       peek_send: {
         Args: {
           p_ciphertext: string
           p_conversation_id: string
           p_display_meta?: Json
+          p_expires_at?: string
           p_iv: string
           p_label_ciphertext: string
           p_label_iv: string
