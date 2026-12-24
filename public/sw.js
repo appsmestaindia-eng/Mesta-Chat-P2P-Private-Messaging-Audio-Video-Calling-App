@@ -2,7 +2,7 @@
  * Supabase, storage and any cross-origin request always go straight to the network
  * so encrypted payloads are never written into a cache. */
 
-const CACHE = 'mesta-shell-v21';
+const CACHE = 'mesta-shell-v22';
 const SHELL = [
   '/',
   '/index.html',
@@ -16,7 +16,17 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      // Cached one by one on purpose. `addAll` is atomic: a single missing file
+      // rejects the whole batch and leaves the shell cache empty, which is how
+      // the app ended up with nothing to serve offline. A partial shell is far
+      // better than none.
+      .then((cache) =>
+        Promise.all(
+          SHELL.map((url) =>
+            cache.add(url).catch(() => undefined),
+          ),
+        ),
+      )
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting()),
   );
