@@ -54,4 +54,4 @@ jobs:
             echo "::error::Missing SUPABASE_DB_URL secret. Add the Session pooler connection string from Supabase dashboard -> Connect as GitHub Actions secret SUPABASE_DB_URL, then re-run."
             exit 1
           fi
-          supabase db push --db-url "$SUPABASE_DB_URL"" --yes
+          supabase db push --db-url "$SUPABASE_DB_URL" --yes
