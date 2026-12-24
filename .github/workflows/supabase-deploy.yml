@@ -46,7 +46,7 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
 
       - name: Deploy edge functions
-        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"
+        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF" --yes
 
       - name: Apply database migrations (pooler, IPv4)
         run: |
@@ -54,4 +54,4 @@ jobs:
             echo "::error::Missing SUPABASE_DB_URL secret. Add the Session pooler connection string from Supabase dashboard -> Connect as GitHub Actions secret SUPABASE_DB_URL, then re-run."
             exit 1
           fi
-          supabase db push --db-url "$SUPABASE_DB_URL"
+          supabase db push --db-url "$SUPABASE_DB_URL"" --yes
