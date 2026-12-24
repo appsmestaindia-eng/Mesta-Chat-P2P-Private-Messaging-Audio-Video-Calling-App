@@ -1379,7 +1379,7 @@ export default function ChatRoomPage() {
           msg_type: item.msg_type,
           media_path: item.media_path,
           media_meta: item.media_meta,
-          reply_to_id: item.reply_to_id,
+          reply_to_id: item.reply_to_id, preview_text: item.preview_text ?? null,
         } as SendMessageInput);
         return row as unknown as Record<string, unknown>;
       });
