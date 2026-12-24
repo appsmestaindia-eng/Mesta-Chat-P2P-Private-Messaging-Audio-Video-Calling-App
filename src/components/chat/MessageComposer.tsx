@@ -408,7 +408,7 @@ export function MessageComposer({
       msg_type: type,
       media_path: path,
       media_meta: meta,
-      reply_to_id: replyTo?.id ?? null,
+      reply_to_id: replyTo?.id ?? null, preview_text: body.slice(0, 200),
     });
     onSent(row);
     return row;
@@ -530,7 +530,7 @@ export function MessageComposer({
         msg_type: 'voice',
         media_path: path,
         media_meta: meta,
-        reply_to_id: replyTo?.id ?? null,
+        reply_to_id: replyTo?.id ?? null, preview_text: body.slice(0, 200),
       });
       onSent(row);
       onCancelReply();
