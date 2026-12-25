@@ -6,10 +6,12 @@ const want=Array.from({length:50},(_,i)=>'line '+(i+1));const eq=(l)=>JSON.strin
 console.log(eq(await A.evaluate(texts))&&eq(await B.evaluate(texts))?'PASS':'FAIL','two: 50 fast messages, once and in order on both sides');
 // stored without a broadcast, exactly like a reply from a notification
 await B.reload();await B.waitForSelector('[data-message-id]');await B.waitForTimeout(5000);
-const c=await A.context().newPage();await c.addInitScript(([main])=>{const q=[JSON.stringify({conversationId:main,text:'from the notification',clientMessageId:crypto.randomUUID()})];window.MestaNative={takeAction:(k)=>k==='reply'?(q.shift()??null):null,replyResult:(i,t,ok)=>{window.__result=ok}}},[main]);
+const frames=[];B.on('websocket',w=>w.on('framereceived',f=>{const t=String(f.payload);if(!/heartbeat|presence/.test(t))frames.push(t.slice(0,420))}));
+await B.reload();await B.waitForSelector('[data-message-id]');await B.waitForTimeout(6000);frames.push('-----');
+const c=await A.context().newPage();c.on('console',m=>console.log('LIVE worker',m.text().slice(0,200)));await c.addInitScript(([main])=>{const q=[JSON.stringify({conversationId:main,text:'from the notification',clientMessageId:crypto.randomUUID()})];window.MestaNative={takeAction:(k)=>k==='reply'?(q.shift()??null):null,replyResult:(i,t,ok)=>{window.__result=ok}}},[main]);
 await c.goto('http://localhost:4173/reply.html');await c.waitForFunction('window.__result!==undefined',null,{timeout:20000});const t0=Date.now();
 let got=-1;for(let i=0;i<60;i++){if((await B.evaluate(texts)).includes('from the notification')){got=Date.now()-t0;break}await B.waitForTimeout(100)}
-console.log(got>=0?'PASS':'FAIL','two: a notification reply shows in the other open chat',got,'ms');
+console.log('LIVE result',await c.evaluate('window.__result'),'B last',JSON.stringify((await B.evaluate(texts)).slice(-3)));if(got<0)for(const f of frames.slice(frames.indexOf('-----')-14))console.log('LIVE frame',f);console.log(got>=0?'PASS':'FAIL','two: a notification reply shows in the other open chat',got,'ms');
 // typing indicator and read ticks travel on the same live connection
 await A.focus('textarea');await A.keyboard.type('hel');const typing=await B.waitForFunction('/typing/i.test(document.body.innerText)',null,{timeout:5000}).then(()=>true,()=>false);console.log(typing?'PASS':'FAIL','two: typing indicator');
 await A.context().close();await B.context().close();process.exit(0);
