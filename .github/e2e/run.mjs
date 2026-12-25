@@ -23,7 +23,7 @@ const tapText=(...want)=>{adb('shell uiautomator dump /sdcard/u.xml');const x=ad
 // B, in a desktop browser
 const br=await chromium.launch();const B=await br.newPage();const bad=[];B.on('console',m=>{if(m.type()==='error')bad.push(m.text().slice(0,200))});B.on('response',r=>{if(r.status()>=400&&!r.url().includes('/functions/'))bad.push(r.status()+' '+r.url().slice(0,120))});await B.goto('http://localhost:4173/login');await B.evaluate(login(b));await B.goto('http://localhost:4173/app/chats/'+main);
 const bSend=async(t)=>{await B.locator('textarea[placeholder^="Write"]').fill(t);await B.keyboard.press('Enter')};
-adb(`install -r -g ${process.env.APK}`);adb('reverse tcp:54321 tcp:54321');
+adb('shell settings put system notification_cooldown_enabled 0');adb('shell cmd notification set_dnd off');adb(`install -r -g ${process.env.APK}`);adb('reverse tcp:54321 tcp:54321');
 // 1 splash
 adb('shell am force-stop '+P);adb(`shell am start -n ${P}/.MainActivity`,{});for(let i=0;i<5;i++){shot('splash'+i);await sleep(150)}
 await attach();await sleep(2500);tapText('not now');await sleep(1000);
@@ -47,7 +47,7 @@ adb('shell input keyevent BACK');await sleep(1500);ok('11 back on the list leave
 adb(`shell am start -n ${P}/.MainActivity`);await sleep(1500);
 // 8/9 typing and sending
 await js(tapChat(main));await sleep(1000);await js(`window.__long=[];new PerformanceObserver(l=>l.getEntries().forEach(e=>__long.push(Math.round(e.duration)))).observe({entryTypes:['longtask']});document.querySelector('textarea').focus();'x'`);
-const line='The quick brown fox jumps over the lazy dog again and again today';let t0=Date.now();
+const line='The quick brown fox jumps over the lazy dog again and again today';const idle=await js(`(async()=>{const o=[];for(let i=0;i<30;i++){const t=performance.now();await new Promise(r=>requestAnimationFrame(()=>setTimeout(r)));o.push(performance.now()-t)}o.sort((a,b)=>a-b);return Math.round(o[15])})()`);say('empty frame on this emulator',idle,'ms');
 await js(`(async()=>{const el=document.querySelector('textarea');window.__key=[];for(const c of ${JSON.stringify(line)}){const t=performance.now();document.execCommand('insertText',false,c);await new Promise(r=>requestAnimationFrame(()=>setTimeout(r)));__key.push(performance.now()-t)}return 1})()`);
 const keys=await js('__key.sort((a,b)=>a-b).map(Math.round)');ok('9 typing: time per letter until drawn',keys[Math.floor(keys.length*.95)]<100,`median ${keys[keys.length>>1]} ms, slowest 5% ${keys[Math.floor(keys.length*.95)]} ms, long tasks ${JSON.stringify(await js('__long'))}`);
 await js(`(()=>{const el=document.querySelector('textarea');el.select();document.execCommand('delete');return 1})()`);
@@ -61,7 +61,7 @@ await cdp('Network.emulateNetworkConditions',{offline:false,latency:0,downloadTh
 // 2/3 notification and reply
 const push=(id,text)=>adb(`shell am broadcast -n ${P}/.TestPush --es type message --es chatId ${main} --es messageId ${id} --es senderName Bala --es title Bala --es messagePreview "'${text}'" --es body "'${text}'" --es recipientId ${a.user.id} --es url /app/chats/${main}`);
 const reply=async(text,n)=>{adb('shell cmd statusbar expand-notifications');await sleep(2000);shot('note'+n);let r=tapText('reply');if(!r){adb('shell input swipe 540 700 540 1300 300');await sleep(800);r=tapText('reply')}await sleep(1500);adb(`shell input text ${text}`);await sleep(800);shot('typed'+n);const s=tapText('send');if(!s)adb('shell input keyevent ENTER');say('reply taps',r,s);let seen=false;for(let i=0;i<24;i++){await sleep(500);if(inApp())seen=true}
- const got=await until(async()=>(await B.evaluate(texts)).includes(text),15000);shot('sent'+n);adb('shell cmd statusbar collapse');return{seen,got}};
+ const got=await until(async()=>(await B.evaluate(texts)).includes(text),15000);shot('sent'+n);say('B last texts',JSON.stringify((await B.evaluate(texts)).slice(-3)));say('DB last',execSync(`docker exec $(docker ps -qf name=supabase_db) psql -U postgres -At -c "select id,preview_text,created_at from public.messages order by created_at desc limit 3"`,{encoding:'utf8'}).replace(/\n/g,' | '));adb('shell cmd statusbar collapse');return{seen,got}};
 adb('shell input keyevent HOME');await sleep(1500);push('11111111-1111-4111-8111-111111111111','Are you coming');await sleep(1500);
 let r=await reply('replybackground',1);ok('3 reply, app in the background: chat does not open',!r.seen);ok('3 reply, app in the background: other person got it',r.got>=0);
 adb('shell input keyevent HOME');await sleep(6000);adb('shell am kill '+P);await sleep(2000);say('process after kill:',adb('shell pidof '+P).trim()||'none');
