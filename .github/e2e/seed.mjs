@@ -9,4 +9,5 @@ const rpc=async(s,f,p)=>{const r=await fetch(U+'/rest/v1/rpc/'+f,{method:'POST',
 const main=await rpc(a,'create_conversation',{p_type:'direct',p_title:'',p_member_ids:[b.user.id]});
 for(const id of others) await rpc(a,'create_conversation',{p_type:'direct',p_title:'',p_member_ids:[id]});
 const group=await rpc(b,'create_conversation',{p_type:'group',p_title:'Weekend trip',p_member_ids:[a.user.id]});
-fs.writeFileSync('seed.json',JSON.stringify({a,b,main,group}));console.log('SEED ok, 14 chats');
+const ours=await rpc(a,'create_conversation',{p_type:'group',p_title:'Ashas group',p_member_ids:[b.user.id]});
+fs.writeFileSync('seed.json',JSON.stringify({a,b,main,group,ours}));console.log('SEED ok, 14 chats');

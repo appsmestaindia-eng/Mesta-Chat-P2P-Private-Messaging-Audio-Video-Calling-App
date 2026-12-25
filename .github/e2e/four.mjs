@@ -1,5 +1,5 @@
 import fs from 'node:fs';import {execSync} from 'node:child_process';import {chromium} from 'playwright';
-const {a,b,main,group}=JSON.parse(fs.readFileSync('seed.json'));const P='com.mestachat.mestatech';const D='.github/shots';fs.mkdirSync(D,{recursive:true});
+const {a,b,main,group,ours}=JSON.parse(fs.readFileSync('seed.json'));const P='com.mestachat.mestatech';const D='.github/shots';fs.mkdirSync(D,{recursive:true});
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 const adb=(c,o={})=>{try{return execSync('adb '+c,{encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:5e7,...o})}catch(e){return (e.stdout||'')+(e.stderr||'')}};
 const shot=(n)=>{fs.writeFileSync(`${D}/${n}.png`,execSync('adb exec-out screencap -p',{maxBuffer:5e7}))};
@@ -58,7 +58,7 @@ adb('shell input keyevent HOME');await sleep(1000);adb(`shell "am start -a andro
 let x=await sendTo('text');ok('1 text and link shared from another app, app in the background',x==='sent'&&(await all()).some(t=>t.includes('example.com/shared-link')),x);
 adb('shell am force-stop '+P);await sleep(1000);adb(`shell "am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'shared while closed' ${P}"`);await attach();
 x=await sendTo('closed');ok('1 text shared from another app, app closed',x==='sent'&&(await all()).includes('shared while closed'),x);
-execSync('convert -size 900x700 plasma:orange-blue /tmp/photo.jpg; convert /tmp/photo.jpg /tmp/sticker.webp; ffmpeg -loglevel error -y -f lavfi -i sine=440:duration=2 -c:a libopus /tmp/voice.opus; printf "\\0\\0\\0\\030ftypheic\\0\\0\\0\\0heicmif1aaaaaaaaaaaa" > /tmp/phone.heic; printf "%%PDF-1.4 test" > /tmp/bill.pdf',{shell:'/bin/bash'});
+execSync('convert -size 900x700 plasma:orange-blue /tmp/photo.jpg; convert /tmp/photo.jpg /tmp/sticker.webp; ffmpeg -loglevel error -y -f lavfi -i sine=440:duration=2 -c:a libopus /tmp/voice.opus; heif-enc -q 80 /tmp/photo.jpg -o /tmp/phone.heic; printf "%%PDF-1.4 test" > /tmp/bill.pdf',{shell:'/bin/bash'});
 for(const f of ['photo.jpg','sticker.webp','voice.opus','phone.heic','bill.pdf'])adb(`push /tmp/${f} /sdcard/Download/${f}`);
 adb('shell content call --uri content://media --method scan_volume --arg external_primary');await sleep(3000);
 const rows=adb('shell content query --uri content://media/external/file --projection _id:_display_name');
@@ -66,7 +66,7 @@ for(const [f,t] of [['photo.jpg','image/*'],['sticker.webp','image/webp'],['voic
  const id=(new RegExp(`_id=(\\d+), _display_name=${f}`).exec(rows)||[])[1];const uri=`content://media/external/file/${id}`;adb('shell input keyevent HOME');await sleep(800);
  const extra=f==='photo.jpg'?"--es android.intent.extra.TEXT 'look at this photo' ":'';
  const o=adb(`shell "am start -a android.intent.action.SEND -d ${uri} -t '${t}' --eu android.intent.extra.STREAM ${uri} ${extra}--grant-read-uri-permission -n ${P}/.MainActivity"`);
- x=await sendTo(f);const m=await media();ok('1 '+f+' shared as '+t,x==='sent'&&(f==='photo.jpg'?m.img&&m.text.includes('look at this photo'):f==='sticker.webp'?m.img:true),x+' '+JSON.stringify(m)+(x==='sent'?'':' '+id+' '+o.slice(-200)));}
+ x=await sendTo(f);if(!/voice|bill/.test(f)){await B.evaluate(`(()=>{const e=[...document.querySelectorAll('[data-message-id]')].pop();[...e.querySelectorAll('button')].find(x=>/Tap to load/.test(x.innerText+x.ariaLabel))?.click()})()`);await until(async()=>(await media()).img,12000)}const m=await media();ok('1 '+f+' shared as '+t,x==='sent'&&(f==='photo.jpg'?m.img&&m.text.includes('look at this photo'):!/voice|bill/.test(f)?m.img:true),x+' '+JSON.stringify(m)+(x==='sent'?'':' '+id+' '+o.slice(-200)));}
 // ---- 1 share out of Mesta
 await go('/app/referrals');await until(()=>js(has('Share invite')),15000);await sleep(1000);adb('shell cmd clipboard clear');await js(btn('Share invite'));await sleep(4000);shot('sheet_invite');
 let u=ui();const sheet=/chooser|ResolverActivity|intentresolver/i.test(top());const labels=[...new Set([...u.matchAll(/text="([^"]{2,60})"/g)].map(m=>m[1]))];
@@ -75,7 +75,7 @@ const picked=tapText('mesta chat','messages','messaging','gmail');await sleep(50
 if(picked==='mesta chat'){x=await sendTo('own');ok('1 the invite arrives in the app picked in the sheet',x==='sent'&&(await media()).text.includes('/invite/'),x)}
 else ok('1 the invite text is handed to the picked app',/invite/i.test(ui()),picked);
 adb('shell input keyevent HOME');await sleep(800);adb(`shell am start -n ${P}/.MainActivity`);await sleep(2000);
-await go(`/app/chats/${group}/invite`);await sleep(2500);await js(btn('Create'));await until(()=>js(has('Share invite link')),15000);shot('group_invite');await js(btn('Share invite link'));await sleep(3500);shot('sheet_group');
+await go(`/app/chats/${ours}/invite`);await sleep(2500);await js(btn('Create'));await until(()=>js(has('Share invite link')),15000);shot('group_invite');await js(btn('Share invite link'));await sleep(3500);shot('sheet_group');
 u=ui();ok('1 group invite link opens the share sheet',/chooser|ResolverActivity|intentresolver/i.test(top())&&/join\//.test(u),top().slice(0,120));adb('shell input keyevent BACK');await sleep(1500);
 // ---- 3 real calls between the phone and the website
 await go('/app');await sleep(1500);
@@ -89,10 +89,10 @@ const call=async(n)=>{await go('/app/chats/'+main);await until(()=>js(has('Start
 const gone=async()=>{const t=await until(async()=>!svc(),20000);const s=await until(async()=>!(await js(has('End call'))),8000);await sleep(1500);return {t,s,proj:proj()}};
 const check=(n,on,g,max=20000)=>ok('3 '+n,on&&g.t>=0&&g.t<max&&g.s>=0&&!g.proj,JSON.stringify(g));
 const over=async()=>{await sleep(3500);PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(2500)};
-let on=await call('own');await js(btn('End call'));check('sharing stops when I hang up',on,await gone(),4000);say('server',PSQL('select status from public.calls order by created_at desc limit 1'));await over();
+let on=await call('own');await js(btn('End call'));check('sharing stops when I hang up',on,await gone(),4000);say('server',PSQL('select status from public.calls order by started_at desc limit 1'));await over();
 on=await call('other');await B.locator('button[aria-label="End call"]').click();check('sharing stops when the other person hangs up',on,await gone(),6000);await over();
 on=await call('offline');adb('reverse --remove tcp:54321');adb('shell svc wifi disable');adb('shell svc data disable');await sleep(500);await js(btn('End call'));check('sharing stops when I hang up without internet',on,await gone(),4000);
-adb('shell svc wifi enable');adb('shell svc data enable');adb('reverse tcp:54321 tcp:54321');ok('3 the server learns of that end once the internet is back',await until(async()=>PSQL('select status from public.calls order by created_at desc limit 1')==='ended',45000)>=0);await over();await sleep(4000);
+adb('shell svc wifi enable');adb('shell svc data enable');adb('reverse tcp:54321 tcp:54321');ok('3 the server learns of that end once the internet is back',await until(async()=>PSQL('select status from public.calls order by started_at desc limit 1')==='ended',45000)>=0);await over();await sleep(4000);
 on=await call('missed');PSQL('alter publication supabase_realtime drop table public.calls');PSQL("update public.calls set status='ended',ended_at=now() where status='active'");check('sharing stops when the end of the call was not delivered',on,await gone(),12000);PSQL('alter publication supabase_realtime add table public.calls');if(await B.locator('button[aria-label="End call"]').count())await B.locator('button[aria-label="End call"]').click();await over();
 on=await call('reload');await js('location.reload();1');{const t=await until(async()=>!svc(),20000);ok('3 sharing stops when the page restarts in a call',on&&t>=0,t+' ms')}await attach();await over();
 on=await call('swipe');const task=(/taskId=(\d+)[^\n]*mestatech|#(\d+)[^\n]*mestatech/.exec(adb('shell am stack list'))||[]).slice(1).find(Boolean);adb(`shell am stack remove ${task}`);{const t=await until(async()=>!svc(),20000);ok('3 sharing stops when the app is swiped away',on&&t>=0,t+' ms, task '+task)}
