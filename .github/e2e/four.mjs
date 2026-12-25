@@ -48,6 +48,25 @@ await until(async()=>(await js(`!!document.querySelector('a[href="/app/chats/${m
 {const t=await until(async()=>(await js(texts)||[]).includes('written on the website'),60000);ok('4 the app shows what this account wrote on the website',t>=0,t+' ms after opening, texts '+JSON.stringify(await js(texts)))}
 await B.locator('textarea[placeholder^="Write"]').fill('from the website');await B.keyboard.press('Enter');
 ok('4 a message from the website arrives in the app',await until(async()=>(await js(texts)||[]).includes('from the website'),30000)>=0);
+// ---- 3 real calls between the phone and the website
+await go('/app');await sleep(1500);
+const svc=()=>adb(`shell dumpsys activity services ${P}`).includes('.ScreenCaptureService');const proj=()=>!/^\s*null|mMediaProjection=null/m.test(adb('shell dumpsys media_projection'))&&adb('shell dumpsys media_projection').includes(P);
+const call=async(n)=>{await go('/app/chats/'+main);await until(()=>js(has('Start voice call')),10000);await sleep(800);await js(btn('Start voice call'));
+ try{await B.locator('button[aria-label="Accept"]').click({timeout:25000})}catch(e){shot('nocall'+n);await B.screenshot({path:`${D}/web_nocall${n}.png`});say('B error',String(e).replace(/\n/g,' / ').slice(0,1500));say('B buttons',await B.evaluate(`[...document.querySelectorAll('button')].slice(-12).map(b=>b.ariaLabel||b.innerText).join('|')`));say('call text',await js('document.body.innerText.slice(0,300)'));return false}
+ if(await until(()=>js(has('Share screen')),30000)<0){shot('nocall'+n);say('not connected',await js('document.body.innerText.slice(0,300)'));return false}
+ await sleep(1500);await js(btn('Share screen'));for(let i=0;i<6;i++){await sleep(2200);if(svc()&&!/systemui/.test(top()))break;tapText('start now','share screen','share entire screen','next','start')}
+ const on=await until(()=>js(has('Stop sharing screen')),8000)>=0;await sleep(3000);
+ const seen=await B.evaluate(`[...document.querySelectorAll('video')].map(v=>v.videoWidth+'x'+v.videoHeight+(v.paused?' paused':'')).join()`);say(n,'service',svc(),'button',on,'website shows video',seen);await B.screenshot({path:`${D}/web_${n}.png`});shot('call_'+n);return on&&svc()};
+const gone=async()=>{const t=await until(async()=>!svc(),20000);const s=await until(async()=>!(await js(has('End call'))),8000);await sleep(1500);return {t,s,proj:proj()}};
+const check=(n,on,g,max=20000)=>ok('3 '+n,on&&g.t>=0&&g.t<max&&g.s>=0&&!g.proj,JSON.stringify(g));
+const over=async()=>{await sleep(3500);PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(2500)};
+let on=await call('own');await js(btn('End call'));check('sharing stops when I hang up',on,await gone(),4000);say('server',PSQL('select status from public.calls order by started_at desc limit 1'));await over();
+on=await call('other');await B.locator('button[aria-label="End call"]').click();check('sharing stops when the other person hangs up',on,await gone(),6000);await over();
+on=await call('offline');adb('reverse --remove tcp:54321');adb('shell svc wifi disable');adb('shell svc data disable');await sleep(500);await js(btn('End call'));check('sharing stops when I hang up without internet',on,await gone(),4000);
+adb('shell svc wifi enable');adb('shell svc data enable');adb('reverse tcp:54321 tcp:54321');ok('3 the server learns of that end once the internet is back',await until(async()=>PSQL('select status from public.calls order by started_at desc limit 1')==='ended',45000)>=0);await over();await sleep(4000);
+on=await call('missed');PSQL('alter publication supabase_realtime drop table public.calls');PSQL("update public.calls set status='ended',ended_at=now() where status='active'");check('sharing stops when the end of the call was not delivered',on,await gone(),12000);PSQL('alter publication supabase_realtime add table public.calls');if(await B.locator('button[aria-label="End call"]').count())await B.locator('button[aria-label="End call"]').click();await over();
+on=await call('reload');await js('location.reload();1');{const t=await until(async()=>!svc(),20000);ok('3 sharing stops when the page restarts in a call',on&&t>=0,t+' ms')}await attach();await over();
+await go('/app');await sleep(1500);
 // ---- 1 share into Mesta
 const all=()=>B.evaluate(texts);const media=()=>B.evaluate(`[...document.querySelectorAll('[data-message-id]')].slice(-1).map(e=>({img:[...e.querySelectorAll('img')].some(i=>i.naturalWidth>100),text:e.innerText.replace(/\\n/g,' / ')}))[0]`);
 const count=()=>+PSQL('select count(*) from public.messages');
@@ -79,24 +98,7 @@ else say('picked',picked);
 adb('shell input keyevent HOME');await sleep(800);adb(`shell am start -n ${P}/.MainActivity`);await sleep(2000);
 await go(`/app/chats/${ours}/invite`);await sleep(2500);await js(btn('Create'));await until(()=>js(has('Share invite link')),15000);shot('group_invite');await js(btn('Share invite link'));await sleep(3500);shot('sheet_group');
 u=ui();ok('1 group invite link opens the share sheet',/chooser|ResolverActivity|intentresolver/i.test(top())&&/join\//.test(u),top().slice(0,120));adb('shell input keyevent BACK');await sleep(1500);
-// ---- 3 real calls between the phone and the website
 await go('/app');await sleep(1500);
-const svc=()=>adb(`shell dumpsys activity services ${P}`).includes('.ScreenCaptureService');const proj=()=>!/^\s*null|mMediaProjection=null/m.test(adb('shell dumpsys media_projection'))&&adb('shell dumpsys media_projection').includes(P);
-const call=async(n)=>{await go('/app/chats/'+main);await until(()=>js(has('Start voice call')),10000);await sleep(800);await js(btn('Start voice call'));
- try{await B.locator('button[aria-label="Accept"]').click({timeout:25000})}catch{shot('nocall'+n);say('B frames',Date.now()-T0,JSON.stringify(ws2.slice(0,14)).slice(0,4200));say('B frames end',JSON.stringify(ws2.slice(-5)));say('B phase',(await B.evaluate('location.pathname+document.body.innerText.slice(0,200)')).replace(/\n/g,' / '));say('call text',await js('document.body.innerText.slice(0,300)'));return false}
- if(await until(()=>js(has('Share screen')),30000)<0){shot('nocall'+n);say('not connected',await js('document.body.innerText.slice(0,300)'));return false}
- await sleep(1500);await js(btn('Share screen'));for(let i=0;i<6;i++){await sleep(2200);if(svc()&&!/systemui/.test(top()))break;tapText('start now','share screen','share entire screen','next','start')}
- const on=await until(()=>js(has('Stop sharing screen')),8000)>=0;await sleep(3000);
- const seen=await B.evaluate(`[...document.querySelectorAll('video')].map(v=>v.videoWidth+'x'+v.videoHeight+(v.paused?' paused':'')).join()`);say(n,'service',svc(),'button',on,'website shows video',seen);await B.screenshot({path:`${D}/web_${n}.png`});shot('call_'+n);return on&&svc()};
-const gone=async()=>{const t=await until(async()=>!svc(),20000);const s=await until(async()=>!(await js(has('End call'))),8000);await sleep(1500);return {t,s,proj:proj()}};
-const check=(n,on,g,max=20000)=>ok('3 '+n,on&&g.t>=0&&g.t<max&&g.s>=0&&!g.proj,JSON.stringify(g));
-const over=async()=>{await sleep(3500);PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(2500)};
-let on=await call('own');await js(btn('End call'));check('sharing stops when I hang up',on,await gone(),4000);say('server',PSQL('select status from public.calls order by started_at desc limit 1'));await over();
-on=await call('other');await B.locator('button[aria-label="End call"]').click();check('sharing stops when the other person hangs up',on,await gone(),6000);await over();
-on=await call('offline');adb('reverse --remove tcp:54321');adb('shell svc wifi disable');adb('shell svc data disable');await sleep(500);await js(btn('End call'));check('sharing stops when I hang up without internet',on,await gone(),4000);
-adb('shell svc wifi enable');adb('shell svc data enable');adb('reverse tcp:54321 tcp:54321');ok('3 the server learns of that end once the internet is back',await until(async()=>PSQL('select status from public.calls order by started_at desc limit 1')==='ended',45000)>=0);await over();await sleep(4000);
-on=await call('missed');PSQL('alter publication supabase_realtime drop table public.calls');PSQL("update public.calls set status='ended',ended_at=now() where status='active'");check('sharing stops when the end of the call was not delivered',on,await gone(),12000);PSQL('alter publication supabase_realtime add table public.calls');if(await B.locator('button[aria-label="End call"]').count())await B.locator('button[aria-label="End call"]').click();await over();
-on=await call('reload');await js('location.reload();1');{const t=await until(async()=>!svc(),20000);ok('3 sharing stops when the page restarts in a call',on&&t>=0,t+' ms')}await attach();await over();
 on=await call('swipe');const task=(/taskId=(\d+)[^\n]*mestatech|#(\d+)[^\n]*mestatech/.exec(adb('shell am stack list'))||[]).slice(1).find(Boolean);adb(`shell am stack remove ${task}`);{const t=await until(async()=>!svc(),20000);ok('3 sharing stops when the app is swiped away',on&&t>=0,t+' ms, task '+task)}
 const log=adb('logcat -d');say('crashes',(log.match(/FATAL EXCEPTION/g)||[]).length,(log.match(/FATAL EXCEPTION[\s\S]{0,700}/)||[''])[0]);
 process.exit(0);
