@@ -230,7 +230,7 @@ export function keepSharingKeys(): () => void {
     if (document.visibilityState === 'visible' && navigator.onLine) void shareMissingKeys();
   };
   run();
-  const timer = window.setInterval(run, 30_000);
+  const timer = window.setInterval(run, 15_000);
   document.addEventListener('visibilitychange', run);
   return () => {
     window.clearInterval(timer);

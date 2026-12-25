@@ -9,7 +9,7 @@ export default function GroupCallIncomingBanner() {
   if (!incoming || phase !== 'idle') return null;
 
   return (
-    <div className="fixed inset-x-3 top-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
+    <div className="fixed inset-x-3 top-3 z-[110] mx-auto flex max-w-md items-center gap-3 rounded-xl border border-border bg-card p-3 shadow-lg">
       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">
         <Users className="h-5 w-5" />
       </span>
