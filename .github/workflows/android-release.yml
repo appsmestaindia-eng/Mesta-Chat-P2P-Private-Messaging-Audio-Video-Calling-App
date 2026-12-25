@@ -77,10 +77,30 @@ jobs:
           MESTA_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
+      - name: Check that both files are signed and ready for Play
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          ls -l android/app/build/outputs/apk/release android/app/build/outputs/bundle/release
+          if ls android/app/build/outputs/apk/release | grep -i unsigned; then
+            echo "::error::The APK is unsigned."; exit 1
+          fi
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" | grep -E "^Verifies|Verified using v[123]|SHA-256 digest"
+          jarsigner -verify "$AAB" > signed.txt
+          grep "jar verified" signed.txt
+          "$TOOLS/aapt2" dump badging "$APK" > badging.txt
+          grep -E "^package|application-label:" badging.txt
+          grep "targetSdkVersion:'36'" badging.txt
+          "$TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
+          grep "MestaPushExtension" manifest.txt
+          unzip -l "$APK" | grep -E "\\.so$" || echo "No native libraries (16 KB page rule does not apply)"
+
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: mesta-chat-release-apk
           
           if-no-files-found: error
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/release/app-release.apk

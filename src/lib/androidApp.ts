@@ -16,6 +16,8 @@ interface AndroidBridge {
   readShare?: (index: number, offset: number) => string;
   clearShare?: () => void;
   pushStatus?: () => string;
+  setPushUser?: (userId: string) => void;
+  setDarkTheme?: (dark: boolean) => void;
 }
 
 export function bridge(): AndroidBridge | null {
@@ -67,6 +69,15 @@ export function setNativeMute(conversationId: string, until: string | null): voi
   bridge()?.setMutedChat?.(conversationId, until ? Date.parse(until) : 0);
 }
 
+/** Links this phone to the account the server sends to; '' on sign-out. */
+export function setPushUser(userId: string): void {
+  bridge()?.setPushUser?.(userId);
+}
+
+export function setNativeTheme(dark: boolean): void {
+  bridge()?.setDarkTheme?.(dark);
+}
+
 export function setCallActive(active: boolean): void {
   bridge()?.setCallActive?.(active);
 }
@@ -76,6 +87,8 @@ export interface PushStatus {
   fullScreenCalls: boolean;
   batteryUnrestricted: boolean;
   token: boolean;
+  /** Registered with OneSignal, which is what the server sends through. */
+  oneSignal?: boolean;
   lastPushAt: number;
   lastPushType: string;
 }

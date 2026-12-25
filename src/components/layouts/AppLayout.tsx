@@ -1,4 +1,4 @@
-import { setNativeMute } from '@/lib/androidApp';
+import { setNativeMute, setPushUser } from '@/lib/androidApp';
 import {
   Bell,
   CircleDot,
@@ -39,6 +39,7 @@ import { useUnseenMovements } from '@/hooks/useUnseenMovements';
 import { avatarCacheVersion, subscribeAvatarCache } from '@/lib/avatarCache';
 import { supabase } from '@/db/supabase';
 import { startDeliveryAck } from '@/lib/deliveryAck';
+import { startOutboxSync } from '@/lib/outboxSync';
 import { startLastSeen, stopLastSeen } from '@/lib/lastSeen';
 import { syncPushSubscription } from '@/lib/push';
 import { startFcmTokenSync, unregisterFcmToken } from '@/lib/fcm';
@@ -176,6 +177,12 @@ export function AppLayout() {
     void syncPushSubscription(userId);
   }, [profile?.id]);
 
+  // Messages written offline go out from any screen, not only from their chat.
+  useEffect(() => {
+    if (!profile?.id) return;
+    return startOutboxSync(profile.id);
+  }, [profile?.id]);
+
   // Acknowledges delivery for every conversation this device can see, so the
   // sender gets double grey ticks without the recipient opening the chat.
   useEffect(() => {
@@ -188,6 +195,7 @@ export function AppLayout() {
   // A no-op in a browser, where there is no bridge.
   useEffect(() => {
     if (!profile?.id) return;
+    setPushUser(profile.id);
     // Quiet hours are checked on the server against this phone's own clock.
     void supabase
       .from('notification_preferences')

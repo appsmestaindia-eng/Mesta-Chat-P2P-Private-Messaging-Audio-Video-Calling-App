@@ -7,7 +7,9 @@ import android.content.SharedPreferences;
 import android.webkit.JavascriptInterface;
 import android.os.Build;
 import android.os.PowerManager;
+import androidx.biometric.BiometricManager;
 import com.google.firebase.messaging.FirebaseMessaging;
+import com.onesignal.OneSignal;
 import java.util.UUID;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -46,6 +48,40 @@ public class MestaBridge {
         return true;
     }
 
+    /**
+     * Links this phone to the signed-in account. The server addresses people by
+     * their user id in OneSignal, so without this no push can find the phone.
+     */
+    @JavascriptInterface
+    public void setPushUser(String userId) {
+        String id = userId == null ? "" : userId;
+        prefs(context).edit().putString("push_user", id).apply();
+        if (id.isEmpty()) {
+            OneSignal.logout();
+            context.getSystemService(NotificationManager.class).cancelAll();
+        } else {
+            OneSignal.login(id);
+        }
+    }
+
+    /** True when a fingerprint or face is enrolled on this phone. */
+    @JavascriptInterface
+    public boolean biometricReady() {
+        return BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+            == BiometricManager.BIOMETRIC_SUCCESS;
+    }
+
+    /** Shows the prompt. The answer arrives as mesta:biometric-ok or mesta:biometric-failed. */
+    @JavascriptInterface
+    public void startBiometric() {
+        MainActivity.showBiometric();
+    }
+
+    @JavascriptInterface
+    public void setDarkTheme(boolean dark) {
+        MainActivity.setDarkTheme(dark);
+    }
+
     @JavascriptInterface
     public boolean requestNotificationPermission() {
         boolean granted = MainActivity.hasNotificationPermission(context);
@@ -70,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.0";
+        return "1.0.1";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
@@ -164,6 +200,8 @@ public class MestaBridge {
                 .put("fullScreenCalls", fullScreen)
                 .put("batteryUnrestricted", unrestricted)
                 .put("token", prefs(context).getString("token", null) != null)
+                .put("oneSignal", OneSignal.getUser().getPushSubscription().getOptedIn()
+                    && !OneSignal.getUser().getPushSubscription().getId().isEmpty())
                 .put("lastPushAt", prefs(context).getLong("last_push_at", 0))
                 .put("lastPushType", prefs(context).getString("last_push_type", ""))
                 .toString();

@@ -18,7 +18,7 @@ begin
     raise exception 'You are not a participant in this call';
   end if;
   update public.calls
-    set status = case when status = 'ringing' and initiator_id = v_uid then 'missed' else 'ended' end,
+    set status = case when status = 'ringing' and initiator_id = v_uid then 'missed'::public.call_status else 'ended'::public.call_status end,
         ended_at = coalesce(ended_at, now())
     where id = p_call_id
     returning * into v_row;

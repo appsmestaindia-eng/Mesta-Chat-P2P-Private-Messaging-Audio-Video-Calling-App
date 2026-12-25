@@ -60,7 +60,7 @@ import {
 } from '@/lib/chatCache';
 import { readChatTheme, themeStyle } from '@/lib/chatTheme';
 import { decryptMessage, encryptMessage, getConversationKey, subscribeConversationKey } from '@/lib/e2ee';
-import { flushOutbox, onOutboxSent } from '@/lib/outbox';
+import { listPending, onOutboxSent } from '@/lib/outbox';
 import { consumeSwitchElapsed, recordChatOpen } from '@/lib/perf';
 import { ReactionPulseTracker } from '@/lib/reactionPulse';
 import { playIncomingMessage } from '@/lib/sounds';
@@ -557,6 +557,31 @@ export default function ChatRoomPage() {
           channelReused: channelRef.current !== null,
         });
       });
+    }
+    // Messages still waiting for the network stay visible after a restart.
+    const waiting = (await listPending().catch(() => [])).filter(
+      (item) =>
+        item.conversation_id === conversationId &&
+        (!item.account_id || item.account_id === accountId),
+    );
+    if (!isCurrent()) return;
+    if (waiting.length) {
+      const rows = waiting.map(
+        (item) =>
+          ({
+            ...item,
+            id: item.temp_id,
+            sender_id: accountId,
+            expires_at: null,
+            deleted_for_everyone: false,
+            edited_at: null,
+          }) as unknown as Message,
+      );
+      setMessages((prev) => [
+        ...prev,
+        ...rows.filter((row) => !prev.some((item) => item.id === row.id || `temp-${item.id}` === row.id)),
+      ]);
+      void decryptRows(rows);
     }
     if (cachedConversation) setConversation(cachedConversation);
     if (cachedMembers?.length) setMembers(cachedMembers);
@@ -1367,27 +1392,6 @@ export default function ChatRoomPage() {
     });
     return off;
   }, [handleSent]);
-
-  useEffect(() => {
-    const flush = () => {
-      void flushOutbox(async (item) => {
-        const row = await sendMessage({
-          id: item.id,
-          conversation_id: item.conversation_id,
-          ciphertext: item.ciphertext,
-          iv: item.iv,
-          msg_type: item.msg_type,
-          media_path: item.media_path,
-          media_meta: item.media_meta,
-          reply_to_id: item.reply_to_id, preview_text: item.preview_text ?? null,
-        } as SendMessageInput);
-        return row as unknown as Record<string, unknown>;
-      });
-    };
-    flush();
-    window.addEventListener('online', flush);
-    return () => window.removeEventListener('online', flush);
-  }, []);
 
   const toggleReaction = async (messageId: string, emoji: string) => {
     if (!user) return;
