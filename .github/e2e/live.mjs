@@ -1,0 +1,7 @@
+import fs from 'node:fs';import {chromium} from 'playwright';
+const {b,main}=JSON.parse(fs.readFileSync('seed.json'));const br=await chromium.launch();const p=await br.newPage();const topics={};
+p.on('websocket',w=>{w.on('framesent',f=>{try{const m=JSON.parse(f.payload);const [,ref,topic,ev,pl]=Array.isArray(m)?m:[0,m.ref,m.topic,m.event,m.payload];if(ev==='phx_join')topics[topic]={ref,cfg:JSON.stringify(pl.config?.postgres_changes?.map(x=>x.event+':'+x.table+(x.filter?'?':'')))}}catch{}});
+ w.on('framereceived',f=>{try{const m=JSON.parse(f.payload);const [,ref,topic,ev,pl]=Array.isArray(m)?m:[0,m.ref,m.topic,m.event,m.payload];if((ev==='phx_reply'&&pl.status!=='ok')||(ev==='system'&&pl.status!=='ok')||ev==='phx_error'||ev==='phx_close')console.log('LIVE refused',topic.slice(0,40),ev,JSON.stringify(pl).slice(0,500));else if(ev==='system')console.log('LIVE ok',topic.slice(0,40),String(pl.message).slice(0,80))}catch{}})});
+p.on('console',m=>{if(/realtime|channel|subscri/i.test(m.text()))console.log('LIVE console',m.text().slice(0,300))});
+await p.goto('http://localhost:4173/login');await p.evaluate(([s])=>{localStorage.setItem('sb-localhost-auth-token',JSON.stringify(s));localStorage.setItem('mesta:onboarded:'+s.user.id,'1')},[b]);await p.goto('http://localhost:4173/app/chats/'+main);await p.waitForTimeout(15000);
+for(const [t,v] of Object.entries(topics))console.log('LIVE join',t.slice(0,50),v.cfg);await br.close();process.exit(0);
