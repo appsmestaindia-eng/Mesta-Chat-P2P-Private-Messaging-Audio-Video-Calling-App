@@ -41,7 +41,7 @@ jobs:
             fn=$(basename "$dir")
             # apply-* were one-off database patches that ran without a sign-in.
             case "$fn" in _shared|apply-*) continue;; esac
-            supabase functions deploy "$fn" --project-ref "$SUPABASE_PROJECT_REF" > out.txt 2>&1 \
+            supabase functions deploy "$fn" --remote="$SUPABASE_PROJECT_REF" --yes > out.txt 2>&1 \
               && echo "ok: $fn" || { echo "::error::$fn failed"; tail -15 out.txt; failed="$failed $fn"; }
           done
           [ -z "$failed" ]
