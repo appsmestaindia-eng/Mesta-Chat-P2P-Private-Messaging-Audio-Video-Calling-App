@@ -1,0 +1,43 @@
+name: Call device test
+on:
+  push:
+    branches: [call-device-test]
+permissions:
+  contents: read
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          U=$(sed -n 's/^VITE_SUPABASE_URL=//p' .env | tr -d '"'); K=$(sed -n 's/^VITE_SUPABASE_ANON_KEY=//p' .env | tr -d '"')
+          for d in supabase/functions/*/; do f=$(basename $d); case $f in _shared|apply-*) continue;; esac
+            echo "FN $f $(curl -sS -m 40 -X POST "$U/functions/v1/$f" -H "apikey: $K" -H "Authorization: Bearer $K" -H 'Content-Type: application/json' -d '{}' -w ' [%{http_code}]' | cut -c1-200)"; done
+          echo "FN policies $(curl -sS "$U/rest/v1/policies?select=id" -H "apikey: $K" -H 'Prefer: count=exact' -o /dev/null -D - | grep -i content-range)"
+  emulator:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34, 36]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: pnpm install --frozen-lockfile && pnpm exec vite build && pnpm exec cap sync android
+      - run: ./gradlew :app:assembleDebug --no-daemon -q
+        working-directory: android
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash .github/emulator.sh
