@@ -12,6 +12,8 @@ import {
 } from './keyStore';
 
 let identity: DeviceIdentity | null = null;
+/** Read from this phone at start; `ensureDevice` then confirms it. */
+let deviceOpened: DeviceIdentity | null = null;
 const keyCache = new Map<string, CryptoKey>();
 /** Dedupes concurrent key loads so N parallel decrypts share one round trip. */
 const keyInflight = new Map<string, Promise<CryptoKey | null>>();
@@ -44,29 +46,43 @@ export async function ensureDevice(userId: string): Promise<DeviceIdentity> {
     if (stored) await saveDeviceIdentity(stored);
   }
 
+  const registered = Boolean(stored);
   if (!stored) {
     const { pair, publicJwk, privateJwk } = await C.generateDeviceKeyPair();
     stored = { userId, deviceId: crypto.randomUUID(), pair, publicJwk, privateJwk };
     await saveDeviceIdentity(stored);
   }
 
-  const { error } = await supabase.from('devices').upsert(
-    {
-      id: stored.deviceId,
-      user_id: userId,
-      label: deviceLabel(),
-      public_key: stored.publicJwk as unknown as NonNullable<Json>,
-      last_active_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' },
-  );
-
-  if (error) {
-    console.error('device registration failed', error.message);
-  }
+  const device = stored;
+  const register = async () => {
+    const { error } = await supabase.from('devices').upsert(
+      {
+        id: device.deviceId,
+        user_id: userId,
+        label: deviceLabel(),
+        public_key: device.publicJwk as unknown as NonNullable<Json>,
+        last_active_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' },
+    );
+    if (error) console.error('device registration failed', error.message);
+  };
+  // A new device must be known before keys can be wrapped for it. A known one
+  // only refreshes its entry, which nothing has to wait for.
+  if (registered) void register();
+  else await register();
 
   identity = stored;
   return stored;
+}
+
+/** Opens this phone's saved keys without the network. False when it has none. */
+export async function openDevice(userId: string): Promise<boolean> {
+  if (identity?.userId === userId) return true;
+  const stored = await loadDeviceIdentity().catch(() => null);
+  if (!stored || stored.userId !== userId) return false;
+  deviceOpened = stored;
+  return true;
 }
 
 export function currentIdentity(): DeviceIdentity | null {
@@ -79,8 +95,9 @@ export async function deviceFingerprint(): Promise<string | null> {
 }
 
 async function requireIdentity(): Promise<DeviceIdentity> {
-  if (!identity) throw new Error('Encryption device is not ready yet.');
-  return identity;
+  const current = identity ?? deviceOpened;
+  if (!current) throw new Error('Encryption device is not ready yet.');
+  return current;
 }
 
 /** Wraps the conversation key for every member device that does not have an envelope yet. */
@@ -185,6 +202,7 @@ export function subscribeConversationKey(
         // The row may belong to another device; clearing the cache makes the
         // next lookup re-read the table and pick up our own row if it exists.
         keyCache.delete(conversationId);
+        forgetWrapped(conversationId);
         onKeyAvailable();
       },
     )
@@ -220,8 +238,99 @@ export async function getConversationKey(conversationId: string): Promise<Crypto
   return load;
 }
 
+/**
+ * The conversation key exactly as the server stores it: wrapped for this
+ * device. Only the private key in this phone's key store can open it.
+ */
+interface WrappedKey {
+  wrapped_key: string;
+  iv: string;
+  public_key: JsonWebKey;
+}
+
+/** Running comparisons between the saved key and the server's. */
+const keyChecks = new Map<string, Promise<void>>();
+const WRAPPED_PREFIX = 'mesta:wrapped-key:';
+
+function readWrapped(deviceId: string, conversationId: string): WrappedKey | null {
+  try {
+    const raw = localStorage.getItem(`${WRAPPED_PREFIX}${conversationId}:${deviceId}`);
+    return raw ? (JSON.parse(raw) as WrappedKey) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeWrapped(deviceId: string, conversationId: string, value: WrappedKey): void {
+  try {
+    localStorage.setItem(`${WRAPPED_PREFIX}${conversationId}:${deviceId}`, JSON.stringify(value));
+  } catch {
+    // Storage blocked: the key is fetched each time instead.
+  }
+}
+
+function forgetWrapped(conversationId: string): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(`${WRAPPED_PREFIX}${conversationId}:`)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Nothing saved.
+  }
+}
+
+async function unwrap(
+  me: DeviceIdentity,
+  conversationId: string,
+  value: WrappedKey,
+): Promise<CryptoKey> {
+  const peerPublic = await C.importPublicKey(value.public_key);
+  const kek = await C.deriveKek(me.pair.privateKey, peerPublic, conversationId);
+  return C.unwrapConversationKey(kek, value.wrapped_key, value.iv);
+}
+
+/** Replaces the saved key when it was rotated on another device. */
+async function confirmKey(
+  me: DeviceIdentity,
+  conversationId: string,
+  saved: WrappedKey,
+): Promise<void> {
+  const { data, error } = await supabase
+    .from('conversation_keys')
+    .select('wrapped_key')
+    .eq('conversation_id', conversationId)
+    .eq('device_id', me.deviceId)
+    .maybeSingle();
+  if (error) return;
+  if (data?.wrapped_key === saved.wrapped_key) {
+    const key = keyCache.get(conversationId);
+    if (key) void fillKeyGaps(conversationId, key);
+    return;
+  }
+  keyCache.delete(conversationId);
+  forgetWrapped(conversationId);
+  await loadConversationKey(conversationId);
+}
+
 async function loadConversationKey(conversationId: string): Promise<CryptoKey | null> {
   const me = await requireIdentity();
+
+  // Open the copy saved on this phone first, so chats are readable at once,
+  // and compare it with the server in the background.
+  const saved = readWrapped(me.deviceId, conversationId);
+  if (saved) {
+    try {
+      const key = await unwrap(me, conversationId, saved);
+      keyCache.set(conversationId, key);
+      const check = confirmKey(me, conversationId, saved).finally(() =>
+        keyChecks.delete(conversationId),
+      );
+      keyChecks.set(conversationId, check);
+      return key;
+    } catch {
+      forgetWrapped(conversationId);
+    }
+  }
 
   const { data: mine } = await supabase
     .from('conversation_keys')
@@ -239,10 +348,14 @@ async function loadConversationKey(conversationId: string): Promise<CryptoKey | 
 
     if (senderDevice) {
       try {
-        const peerPublic = await C.importPublicKey(senderDevice.public_key as unknown as JsonWebKey);
-        const kek = await C.deriveKek(me.pair.privateKey, peerPublic, conversationId);
-        const key = await C.unwrapConversationKey(kek, mine.wrapped_key, mine.iv);
+        const wrapped: WrappedKey = {
+          wrapped_key: mine.wrapped_key,
+          iv: mine.iv,
+          public_key: senderDevice.public_key as unknown as JsonWebKey,
+        };
+        const key = await unwrap(me, conversationId, wrapped);
         keyCache.set(conversationId, key);
+        writeWrapped(me.deviceId, conversationId, wrapped);
         // This device holds the key, so it is the one that can wrap it for a
         // device that joined later. Without this, a member added after the key
         // was created never received a row and waited forever.
@@ -273,6 +386,7 @@ async function loadConversationKey(conversationId: string): Promise<CryptoKey | 
 export async function rotateConversationKey(conversationId: string): Promise<CryptoKey> {
   const key = await C.generateConversationKey();
   keyCache.set(conversationId, key);
+  forgetWrapped(conversationId);
   distributedAt.delete(conversationId);
   // Wrap the new key for every device first, then drop the rows that predate
   // this rotation. The old order deleted everything before wrapping, so a
@@ -289,6 +403,7 @@ export async function rotateConversationKey(conversationId: string): Promise<Cry
 
 export function forgetConversationKey(conversationId: string): void {
   keyCache.delete(conversationId);
+  forgetWrapped(conversationId);
   keyInflight.delete(conversationId);
   distributedAt.delete(conversationId);
 }
@@ -307,9 +422,7 @@ async function ensureKeyDistributed(conversationId: string, key: CryptoKey): Pro
   if (fresh) {
     // Background re-check: picks up devices that registered since the last send
     // without adding latency to this message.
-    void distributeConversationKey(conversationId, key)
-      .then(() => distributedAt.set(conversationId, Date.now()))
-      .catch(() => distributedAt.delete(conversationId));
+    void fillKeyGaps(conversationId, key);
     return;
   }
 
@@ -321,6 +434,9 @@ export async function encryptMessage(
   conversationId: string,
   text: string,
 ): Promise<{ ciphertext: string; iv: string }> {
+  await getConversationKey(conversationId);
+  // Never encrypt with a key that was replaced elsewhere.
+  await keyChecks.get(conversationId)?.catch(() => undefined);
   const key = await getConversationKey(conversationId);
   if (!key) throw new Error('Waiting for the encryption key for this conversation.');
   await ensureKeyDistributed(conversationId, key);
@@ -334,13 +450,24 @@ export async function decryptMessage(
 ): Promise<string> {
   const key = await getConversationKey(conversationId);
   if (!key) throw new Error('KEY_UNAVAILABLE');
-  return C.decryptText(key, ciphertext, iv);
+  try {
+    return await C.decryptText(key, ciphertext, iv);
+  } catch (error) {
+    const check = keyChecks.get(conversationId);
+    if (!check) throw error;
+    await check.catch(() => undefined);
+    const current = await getConversationKey(conversationId);
+    if (!current || current === key) throw error;
+    return C.decryptText(current, ciphertext, iv);
+  }
 }
 
 export async function encryptFile(
   conversationId: string,
   bytes: ArrayBuffer,
 ): Promise<{ data: Uint8Array<ArrayBuffer>; iv: string }> {
+  await getConversationKey(conversationId);
+  await keyChecks.get(conversationId)?.catch(() => undefined);
   const key = await getConversationKey(conversationId);
   if (!key) throw new Error('Waiting for the encryption key for this conversation.');
   return C.encryptBytes(key, bytes);

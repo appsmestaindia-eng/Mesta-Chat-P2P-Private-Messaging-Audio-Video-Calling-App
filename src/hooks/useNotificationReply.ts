@@ -1,9 +1,8 @@
 import { useEffect } from 'react';
 import { toast } from 'sonner';
-import { encryptMessage } from '@/lib/e2ee';
-import { sendMessage } from '@/services/api';
+import { sendReply } from '@/lib/sendReply';
 import { supabase } from '@/db/supabase';
-import { onNativeAction, reportReply } from '@/lib/androidApp';
+import { bridge, onNativeAction, reportReply } from '@/lib/androidApp';
 
 /**
  * Receives inline replies typed into a notification and sends them.
@@ -41,42 +40,30 @@ async function trySend(item: PendingReply): Promise<boolean> {
   const { data: sessionData } = await supabase.auth.getSession();
   if (!sessionData.session) return false;
 
-  let ciphertext: string;
-  let iv: string;
   try {
-    ({ ciphertext, iv } = await encryptMessage(item.conversationId, item.text));
-  } catch {
-    // No key for this conversation yet. Keep it queued; the key arrives when
-    // the conversation is opened or the key bundle syncs.
-    return false;
-  }
-
-  try {
-    await sendMessage({
-      id: item.clientMessageId,
-      conversation_id: item.conversationId,
-      ciphertext,
-      iv,
-      msg_type: 'text', preview_text: item.text.slice(0, 200),
-    });
+    await sendReply(item);
     return true;
   } catch (err) {
-    // `sendMessage` already treats a duplicate primary key as success and
-    // returns the stored row, so anything thrown here is a real failure: the
-    // message did not reach the database. Keep it queued and never report it as
-    // sent — a false "Reply sent." is worse than a visible failure.
+    // Either the key has not arrived yet or the message did not reach the
+    // database. Both stay queued: a false "sent" is worse than a visible wait.
     console.error('[reply] send failed:', err);
     return false;
   }
 }
 
+let draining = false;
+
 async function drain(): Promise<void> {
-  if (pending.length === 0) return;
+  if (draining || pending.length === 0) return;
+  draining = true;
+  const batch = pending.splice(0);
   const still: PendingReply[] = [];
-  for (const item of pending) {
+  for (const item of batch) {
     const ok = await trySend(item);
     if (ok) {
-      toast.success('Reply sent.');
+      // In the Android app the notification itself shows the sent reply.
+      if (bridge()) reportReply(item.conversationId, item.text, true);
+      else toast.success('Reply sent.');
       continue;
     }
     item.attempts += 1;
@@ -85,34 +72,24 @@ async function drain(): Promise<void> {
     } else {
       // Out of retries. Say so instead of leaving the user believing it landed.
       toast.error('Reply not delivered. Open the chat to send it.');
+      reportReply(item.conversationId, item.text, false);
     }
   }
-  pending.length = 0;
-  pending.push(...still);
+  pending.unshift(...still);
+  draining = false;
 }
 
 function startRetry(): void {
   if (retryTimer) return;
   retryTimer = setInterval(() => {
     if (pending.length === 0) {
+      if (draining) return;
       if (retryTimer) clearInterval(retryTimer);
       retryTimer = null;
       return;
     }
     void drain();
-  }, 3000);
-}
-
-/** A reply can start the app, before the keys have finished loading. */
-async function encryptWhenReady(conversationId: string, text: string) {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await encryptMessage(conversationId, text);
-    } catch (error) {
-      if (attempt >= 6) throw error;
-      await new Promise((resolve) => window.setTimeout(resolve, 1500));
-    }
-  }
+  }, 1500);
 }
 
 export function useNotificationReply(): void {

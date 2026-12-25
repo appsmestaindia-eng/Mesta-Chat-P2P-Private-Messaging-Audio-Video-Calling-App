@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import {
   Check,
   Eye,
@@ -97,6 +98,7 @@ export function MovementEditor({
   uploadProgress?: number;
   onCancelUpload?: () => void;
 }) {
+  useBackCloses(open, onCancel);
   // The editor owns exactly one object URL per file and revokes it on change or
   // unmount. The caller's URL is never trusted, so a revoked or stale URL from
   // the camera modal can no longer produce a blank preview on reopen.

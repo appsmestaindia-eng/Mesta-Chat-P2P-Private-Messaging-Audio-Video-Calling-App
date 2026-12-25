@@ -7,11 +7,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.Build;
+import android.graphics.Bitmap;
 import android.service.notification.StatusBarNotification;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.Person;
 import androidx.core.app.RemoteInput;
+import androidx.core.graphics.drawable.IconCompat;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -57,6 +58,7 @@ final class ChatNotifications {
             if (group.isEmpty()) group = value(data, "groupName");
             if (group.isEmpty()) group = value(data, "title");
             messages.put(new JSONObject().put("sender", sender).put("text", text)
+                .put("photo", "true".equals(data.get("redacted")) ? "" : value(data, "avatarUrl"))
                 .put("time", System.currentTimeMillis()));
             while (messages.length() > HISTORY) messages.remove(0);
             chat.put("messages", messages)
@@ -116,41 +118,51 @@ final class ChatNotifications {
             style.setGroupConversation(true);
             style.setConversationTitle(chat.optString("title"));
         }
+        Bitmap photo = null;
         for (int i = 0; i < messages.length(); i++) {
             JSONObject item = messages.optJSONObject(i);
             if (item == null) continue;
             String sender = item.optString("sender");
-            Person person = item.has("sender")
-                ? new Person.Builder().setName(sender.isEmpty() ? "Mesta Chat" : sender).build()
-                : null;
+            Person person = null;
+            if (item.has("sender")) {
+                Person.Builder who = new Person.Builder().setName(sender.isEmpty() ? "Mesta Chat" : sender);
+                Bitmap face = SenderPhoto.get(context, item.optString("photo"));
+                if (face != null) {
+                    who.setIcon(IconCompat.createWithBitmap(face));
+                    if (!group) photo = face;
+                }
+                person = who.build();
+            }
             style.addMessage(item.optString("text"), item.optLong("time"), person);
         }
 
         String url = chat.optString("url").isEmpty() ? "/app/chats/" + chatId : chat.optString("url");
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NotificationChannels.MESSAGES)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(NotificationChannels.BRAND)
+            .setLargeIcon(photo)
             .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(chat.optBoolean("private")
                 ? NotificationCompat.VISIBILITY_PRIVATE : NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setContentIntent(action(context, "open", json("url", url), tag(chatId), false));
+            .setContentIntent(action(context, "open", json("url", url), tag(chatId)));
         if (note != null) builder.setSubText(note);
         if (silent) builder.setSilent(true);
 
         // Only real messages can be replied to; a locked account gets no actions.
         if (!chat.optBoolean("redacted")) {
             builder.addAction(new NotificationCompat.Action.Builder(
-                    0, "Reply", action(context, "reply", json("conversationId", chatId), tag(chatId), true))
-                .addRemoteInput(new RemoteInput.Builder(NotificationActionActivity.REPLY_KEY).setLabel("Reply").build())
+                    0, "Reply", ReplyService.intent(context, chatId))
+                .addRemoteInput(new RemoteInput.Builder(ReplyService.REPLY_KEY).setLabel("Reply").build())
                 .build());
         }
         Notification notification = builder.build();
         context.getSystemService(NotificationManager.class).notify(tag(chatId), 0, notification);
     }
 
-    static PendingIntent action(Context context, String kind, String payload, String tag, boolean mutable) {
+    static PendingIntent action(Context context, String kind, String payload, String tag) {
         Intent intent = new Intent(context, NotificationActionActivity.class)
             // A unique data URI keeps one button's extras from replacing another's.
             .setData(Uri.parse("mesta://action/" + Uri.encode(tag) + "/" + kind + "/" + payload.hashCode()))
@@ -158,10 +170,8 @@ final class ChatNotifications {
             .putExtra("payload", payload)
             .putExtra("tag", tag)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (!mutable) flags |= PendingIntent.FLAG_IMMUTABLE;
-        else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) flags |= PendingIntent.FLAG_MUTABLE;
-        return PendingIntent.getActivity(context, 0, intent, flags);
+        return PendingIntent.getActivity(context, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     static String json(String key, String value) {

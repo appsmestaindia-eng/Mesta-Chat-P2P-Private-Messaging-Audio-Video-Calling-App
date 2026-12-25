@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import { useAndroidCallWindow } from '@/hooks/useAndroidCallWindow';
 import { BellRing, Mic, MicOff, Minimize2, PhoneOff, Pin, ScreenShare, ScreenShareOff, Users, Video, VideoOff, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -321,6 +322,9 @@ export default function GroupCallOverlay() {
   }, [onCallScreen]);
   const inSmallWindow = useAndroidCallWindow(phase === 'active' || phase === 'connecting');
   const minimized = !inSmallWindow && (manualMinimized || shouldAutoFloat(phase, onCallScreen));
+  useBackCloses(phase !== 'idle' && !minimized && !inSmallWindow, () => {
+    if (phase === 'active' || phase === 'connecting') setManualMinimized(true);
+  });
   const groupSinkIdsRef = useRef<Set<string>>(new Set());
 
   // The call row carries no title, so the group name is read once per call.

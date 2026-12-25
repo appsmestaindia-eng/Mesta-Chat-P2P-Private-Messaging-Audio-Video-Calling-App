@@ -106,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.0.3";
+        return "1.0.4";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
@@ -142,6 +142,18 @@ public class MestaBridge {
     @JavascriptInterface
     public void replyResult(String chatId, String text, boolean sent) {
         MainActivity.replyFinished(context, chatId, text, sent);
+    }
+
+    /** Puts back a reply that could not be sent, for the next time the app opens. */
+    @JavascriptInterface
+    public void keepReply(String payload) {
+        queueAction(context, "reply", payload);
+    }
+
+    /** The page has drawn its first screen. */
+    @JavascriptInterface
+    public void pageShown() {
+        MainActivity.pageShown();
     }
 
     /** A decline has been stored on the server. */

@@ -1,5 +1,5 @@
 import { Ban, Check, CheckCheck, CircleDot, Copy, CornerUpLeft, Forward, MoreHorizontal, Pencil, Pin, PinOff, Reply, Share2, Timer, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { EmojiMessage } from '@/components/chat/EmojiMessage';
 import DisappearingBadge from '@/components/chat/DisappearingBadge';
 import { LinkifiedText } from '@/components/chat/LinkifiedText';
@@ -128,7 +128,7 @@ function ReactionPill({ emoji, count, mine, messageId, pulse, onReact }: Reactio
   );
 }
 
-export function MessageBubble({
+function MessageBubbleView({
   message,
   text,
   keyUnavailable,
@@ -677,3 +677,34 @@ export function MessageBubble({
     </div>
   );
 }
+
+function sameReply(a: ReplyPreview | null | undefined, b: ReplyPreview | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return (
+    a.id === b.id &&
+    a.text === b.text &&
+    a.senderName === b.senderName &&
+    a.type === b.type &&
+    a.unavailable === b.unavailable
+  );
+}
+
+function sameReactions(a: MessageReaction[], b: MessageReaction[]): boolean {
+  return a === b || (a.length === b.length && a.every((row, index) => row === b[index]));
+}
+
+/**
+ * Redrawn only when something it shows has changed. The chat passes handlers
+ * that always reach its latest state, so functions are not compared.
+ */
+export const MessageBubble = memo(MessageBubbleView, (prev, next) => {
+  for (const key of Object.keys(next) as (keyof MessageBubbleProps)[]) {
+    if (typeof next[key] === 'function' && typeof prev[key] === 'function') continue;
+    if (key === 'reply') {
+      if (!sameReply(prev.reply, next.reply)) return false;
+    } else if (key === 'reactions') {
+      if (!sameReactions(prev.reactions, next.reactions)) return false;
+    } else if (!Object.is(prev[key], next[key])) return false;
+  }
+  return true;
+});

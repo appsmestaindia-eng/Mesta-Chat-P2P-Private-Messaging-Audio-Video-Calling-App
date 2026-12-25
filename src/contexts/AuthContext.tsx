@@ -10,7 +10,8 @@ import {
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/db/supabase';
 import { fetchMyProfile, logSecurityEvent, touchLastSeen } from '@/services/api';
-import { ensureDevice } from '@/lib/e2ee';
+import { ensureDevice, openDevice } from '@/lib/e2ee';
+import { clearChatMemory } from '@/lib/chatMemory';
 import { clearAccount, clearAll } from '@/lib/chatCache';
 import { setPushUser } from '@/lib/androidApp';
 import { reset as resetProfileCache } from '@/lib/profileCache';
@@ -61,6 +62,11 @@ function cachedProfile(userId: string): Profile | null {
   } catch {
     return null;
   }
+}
+
+/** Keeps the same object for the same account, so screens do not reload. */
+function sameUser(prev: User | null, next: User | null): User | null {
+  return prev && next && prev.id === next.id && prev.updated_at === next.updated_at ? prev : next;
 }
 
 function rememberProfile(row: Profile | null): void {
@@ -114,6 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Account switch (or sign-out): drop the old account's rows and the
       // profile cache before anything can read them.
       void clearAccount(previous);
+      clearChatMemory();
       resetProfileCache();
     }
     cachedAccountRef.current = next;
@@ -129,11 +136,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return saved ? ({ user: saved } as Session) : null;
     };
 
-    const early = offlineSession();
-    if (early) {
-      setUser(early.user);
-      setProfile(cachedProfile(early.user.id));
+    // Someone who was signed in sees their chats at once. The session and the
+    // profile are still checked below, and a revoked one goes to the login page.
+    const early = offlineSession()?.user ?? storedUser();
+    const earlyProfile = early ? cachedProfile(early.id) : null;
+    if (early && (earlyProfile || !navigator.onLine)) {
+      setUser(early);
+      setProfile(earlyProfile);
       setLoading(false);
+      void openDevice(early.id).then((ready) => {
+        if (active && ready) setDeviceReady(true);
+      });
     }
 
     supabase.auth
@@ -141,7 +154,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(async ({ data }) => {
         if (!active) return;
         const session = data.session ?? offlineSession();
-        setUser(session?.user ?? null);
+        setUser((prev) => sameUser(prev, session?.user ?? null));
         await loadProfile(session);
       })
       .catch((error) => console.error('session restore failed', error))
@@ -151,15 +164,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, changed) => {
       if (event === 'SIGNED_OUT') setPushUser('');
+      // getSession above already handles the first one.
+      if (event === 'INITIAL_SESSION') return;
       const session = changed ?? (event === 'SIGNED_OUT' ? null : offlineSession());
-      setUser(session?.user ?? null);
+      setUser((prev) => sameUser(prev, session?.user ?? null));
+      // A renewed token is the same person: nothing to load again.
+      if (event === 'TOKEN_REFRESHED') return;
       void loadProfile(session);
     });
 
     const onOnline = () => {
       void supabase.auth.getSession().then(({ data }) => {
         if (!active || !data.session) return;
-        setUser(data.session.user);
+        const next = data.session.user;
+        setUser((prev) => sameUser(prev, next));
         void loadProfile(data.session);
       });
     };
@@ -209,6 +227,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // device cannot read the previous session's conversations.
     if (accountId) await clearAccount(accountId);
     else await clearAll();
+    clearChatMemory();
     resetProfileCache();
     rememberProfile(null);
     cachedAccountRef.current = null;

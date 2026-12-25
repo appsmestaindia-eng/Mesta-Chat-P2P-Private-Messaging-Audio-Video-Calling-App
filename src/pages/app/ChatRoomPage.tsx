@@ -1,7 +1,8 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import { Loader2, Lock } from 'lucide-react';
 import { fetchSecretConversationIds } from '@/lib/secretChats';
 import { setSecureMode } from '@/lib/mestaSecure';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { setOpenChat } from '@/lib/androidApp';
 import { toast } from 'sonner';
@@ -93,6 +94,8 @@ import {
   fetchPinnedMessages,
   fetchReactions,
   fetchReceipts,
+  readHiddenMessageIds,
+  writeHiddenMessageIds,
   fetchTombstonedMessages,
   type MemberRow,
   markConversationRead,
@@ -103,6 +106,14 @@ import {
   sendMessage,
   unpinMessage,
 } from '@/services/api';
+import {
+  adoptTexts,
+  mergeMessages,
+  noteMessage,
+  readRoom,
+  stableId,
+  writeRoom,
+} from '@/lib/chatMemory';
 import { fetchMessagingPrivacy, type MessagingPrivacy } from '@/services/messagingPrivacy';
 import { markEventReadByMessageId } from '@/services/notifications';
 import { avatarUrl } from '@/services/storage';
@@ -115,6 +126,19 @@ import type {
 } from '@/types/types';
 
 const PAGE_SIZE = 40;
+const NO_REACTIONS: MessageReaction[] = [];
+const NO_RECEIPTS: MessageReceipt[] = [];
+
+interface BubbleHandlers {
+  onReply: (message: Message) => void;
+  onReact: (messageId: string, emoji: string) => void;
+  onCopy: (text: string) => void;
+  onForward: (message: Message, text: string) => void;
+  onShare: (message: Message, text: string) => void;
+  onEdit: (message: Message) => void;
+  onPin: (message: Message) => void;
+  onJumpToReply: (messageId: string) => void;
+}
 
 /** Structural view of the public profile columns used for sender names. */
 interface ChatProfile {
@@ -185,19 +209,23 @@ export default function ChatRoomPage() {
 
   const { user, deviceReady } = useAuth();
 
-  const [conversation, setConversation] = useState<Conversation | null>(null);
+  // A chat that was open before is drawn at once, then refreshed.
+  const [initial] = useState(() => readRoom(user?.id, conversationId));
+  const [conversation, setConversation] = useState<Conversation | null>(
+    initial?.conversation ?? null,
+  );
   const groupPerms = useGroupPermissions(
     conversationId,
     user?.id,
     conversation?.type === 'group',
   );
-  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [members, setMembers] = useState<MemberRow[]>(initial?.members ?? []);
   const [typingUsers, setTypingUsers] = useState<Record<string, TypingEvent>>({});
   const [privacy, setPrivacy] = useState<MessagingPrivacy | null>(null);
   const typingChannelRef = useRef<ReturnType<typeof createTypingChannel> | null>(null);
   const typingTimers = useRef<Record<string, number>>({});
   const lastTypingSent = useRef(0);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<Message[]>(initial?.messages ?? []);
 
   // A notification deep link carries ?m=<messageId>. Scroll to that bubble and
   // flash it so the tap lands on the exact message, not just the conversation.
@@ -211,19 +239,19 @@ export default function ChatRoomPage() {
     const timer = window.setTimeout(() => setHighlightId(null), 2600);
     return () => window.clearTimeout(timer);
   }, [targetMessageId, messages.length]);
-  const [receipts, setReceipts] = useState<MessageReceipt[]>([]);
-  const [reactions, setReactions] = useState<MessageReaction[]>([]);
+  const [receipts, setReceipts] = useState<MessageReceipt[]>(initial?.receipts ?? []);
+  const [reactions, setReactions] = useState<MessageReaction[]>(initial?.reactions ?? []);
   // messageId:emoji -> counter. Bumped only when a genuinely new reaction event
   // arrives, so the pill can remount and replay its animation.
   const [reactionPulse, setReactionPulse] = useState<Record<string, number>>({});
   // Tells a new reaction event from a replay. See src/lib/reactionPulse.ts.
   const reactionTrackerRef = useRef(new ReactionPulseTracker());
-  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [texts, setTexts] = useState<Record<string, string>>(initial?.texts ?? {});
   const [missingKeys, setMissingKeys] = useState<Record<string, boolean>>({});
   const [keyAvailable, setKeyAvailable] = useState(true);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
-  const [hasMore, setHasMore] = useState(false);
+  const [hasMore, setHasMore] = useState(initial?.hasMore ?? false);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [replyTo, setReplyTo] = useState<ReplyPreview | null>(null);
   const [forwarding, setForwarding] = useState<{ message: Message; text: string } | null>(null);
@@ -311,7 +339,11 @@ export default function ChatRoomPage() {
   const pinFrameRef = useRef<number | null>(null);
   const [showNewMessages, setShowNewMessages] = useState(false);
   const atBottomRef = useRef(true);
-  const messagesRef = useRef<Message[]>([]);
+  const messagesRef = useRef<Message[]>(initial?.messages ?? []);
+  /** How many messages the last scroll decision saw; 0 right after opening. */
+  const shownCountRef = useRef(0);
+  /** Incoming ids already played and acknowledged. Each arrives twice. */
+  const announcedRef = useRef(new Set<string>());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -330,20 +362,33 @@ export default function ChatRoomPage() {
   // synchronously — otherwise the old conversation's messages render under the
   // new conversation's header for a frame.
   useEffect(() => {
-    setMessages([]);
-    setTexts({});
+    const room = readRoom(user?.id, conversationId);
+    setMessages(room?.messages ?? []);
+    setTexts(room?.texts ?? {});
     setMissingKeys({});
-    setReceipts([]);
-    setReactions([]);
+    setReceipts(room?.receipts ?? []);
+    setReactions(room?.reactions ?? []);
     setReactionPulse({});
     reactionTrackerRef.current.reset();
-    setConversation(null);
-    setMembers([]);
-    setHasMore(false);
+    if (room) reactionTrackerRef.current.seed(room.reactions);
+    setConversation(room?.conversation ?? null);
+    setMembers(room?.members ?? []);
+    setHasMore(room?.hasMore ?? false);
     setError(null);
-    setLoading(true);
+    setLoading(!room);
     atBottomRef.current = true;
-  }, [conversationId]);
+    shownCountRef.current = 0;
+    announcedRef.current.clear();
+  }, [conversationId, user?.id]);
+
+  // Remember what is on screen for the next time this chat is opened.
+  useEffect(() => {
+    if (!user?.id || loading || conversation?.id !== conversationId) return;
+    if (messages.length && messages[0].conversation_id !== conversationId) return;
+    writeRoom(user.id, conversationId, {
+      messages, texts, conversation, members, receipts, reactions, hasMore,
+    });
+  }, [user?.id, conversationId, loading, conversation, messages, texts, members, receipts, reactions, hasMore]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30000);
@@ -524,18 +569,27 @@ export default function ChatRoomPage() {
     // Read the cache first and paint from it. This is a local IndexedDB read —
     // no network, no waiting on the server. On a warm cache the conversation is
     // on screen before the first request is even issued.
-    const [cachedMessages, cachedConversation, cachedMembers, cachedMeta, hidden] =
-      await Promise.all([
-        readMessages(accountId, conversationId, 60),
-        readConversation<Conversation>(accountId, conversationId),
-        readMembers<MemberRow[]>(accountId, conversationId),
-        readMeta(accountId, conversationId),
-        fetchHiddenMessageIds(conversationId),
-      ]);
+    const hidden = readHiddenMessageIds(conversationId);
     hiddenIdsRef.current = hidden;
+    const hiddenPromise = fetchHiddenMessageIds(conversationId);
+    // Returning to a chat that is already on screen must not redraw it.
+    const onScreen = messagesRef.current.some((m) => m.conversation_id === conversationId);
+    const [cachedMessages, cachedConversation, cachedMembers, cachedMeta] = await Promise.all([
+      readMessages(accountId, conversationId, 60),
+      readConversation<Conversation>(accountId, conversationId),
+      readMembers<MemberRow[]>(accountId, conversationId),
+      readMeta(accountId, conversationId),
+    ]);
     if (!isCurrent()) return;
 
-    if (cachedMessages.length) {
+    // The chat itself comes first: messages without it cannot be shown.
+    if (cachedConversation) setConversation((prev) => prev ?? cachedConversation);
+    if (cachedMembers?.length) setMembers((prev) => (prev.length ? prev : cachedMembers));
+
+    if (cachedMessages.length && onScreen) {
+      source = 'cache';
+      void decryptRows(cachedMessages);
+    } else if (cachedMessages.length) {
       source = 'cache';
       const paintedAt = tapElapsed || performance.now() - startedAt;
       setMessages(cachedMessages.filter((m: Message) => !hidden.has(m.id)));
@@ -579,12 +633,10 @@ export default function ChatRoomPage() {
       );
       setMessages((prev) => [
         ...prev,
-        ...rows.filter((row) => !prev.some((item) => item.id === row.id || `temp-${item.id}` === row.id)),
+        ...rows.filter((row) => !prev.some((item) => stableId(item.id) === stableId(row.id))),
       ]);
       void decryptRows(rows);
     }
-    if (cachedConversation) setConversation(cachedConversation);
-    if (cachedMembers?.length) setMembers(cachedMembers);
 
     /* ------------------------------------------------------ phase B: revalidate */
 
@@ -626,15 +678,27 @@ export default function ChatRoomPage() {
           })
         : Promise.resolve(null);
 
-      const [delta, tombstones, receiptRows, reactionRows, conv, memberRows] = await Promise.all([
+      const [delta, tombstones, receiptRows, reactionRows, conv, memberRows, hiddenNow] = await Promise.all([
         deltaPromise,
         tombstonesPromise,
         receiptsPromise,
         reactionsPromise,
         conversationPromise,
         membersPromise,
+        hiddenPromise,
       ]);
       if (!isCurrent()) return;
+      hiddenIdsRef.current = hiddenNow;
+      // A bubble whose sending ended while this chat was closed has no owner.
+      const queued = new Set(waiting.map((item) => item.temp_id));
+      setMessages((prev) =>
+        prev.filter(
+          (m) =>
+            !m.id.startsWith('temp-') ||
+            queued.has(m.id) ||
+            Date.now() - Date.parse(m.created_at) < 60_000,
+        ),
+      );
 
       // Immediately reconcile any tombstoned messages in state and write to IndexedDB cache
       if (tombstones.length > 0) {
@@ -678,16 +742,12 @@ export default function ChatRoomPage() {
         const incoming = [...delta].reverse().filter((m: Message) => !hiddenIdsRef.current.has(m.id));
         setMessages((prev) => {
           // Exclude any messages that are currently hidden
-          const filteredPrev = prev.filter((m) => !hiddenIdsRef.current.has(m.id));
-          const seen = new Set(filteredPrev.map((m) => m.id));
-          const updated = filteredPrev.map((m) => {
-            const foundInDelta = incoming.find((inc) => inc.id === m.id);
-            return foundInDelta ?? m;
-          });
-          const fresh = incoming.filter((m) => !seen.has(m.id));
-          if (!fresh.length) return updated;
-          return [...updated, ...fresh].sort((a, b) => a.created_at.localeCompare(b.created_at));
+          return mergeMessages(
+            prev.filter((m) => !hiddenIdsRef.current.has(m.id)),
+            incoming,
+          );
         });
+        setTexts((prev) => adoptTexts(prev, incoming));
         decryptDone = decryptRows(incoming);
         void writeMessages(accountId, conversationId, incoming, { hasMore });
       } else if (!cachedMessages.length) {
@@ -735,7 +795,7 @@ export default function ChatRoomPage() {
       if (!isCurrent()) return;
       // A failed revalidation must not blank a conversation that is already
       // readable from cache. Only surface the error when there is nothing to show.
-      if (!cachedMessages.length) {
+      if (!cachedMessages.length && !messagesRef.current.length) {
         setError(err instanceof Error ? err.message : 'This conversation could not be loaded.');
         setLoading(false);
       }
@@ -757,6 +817,28 @@ export default function ChatRoomPage() {
     if (!deviceReady) return;
     void load();
   }, [deviceReady, load]);
+
+  /** One new message from the other side or from another device. */
+  const receiveRow = useCallback(
+    (row: Message) => {
+      if (hiddenIdsRef.current.has(row.id)) return;
+      setMessages((prev) => mergeMessages(prev, [row]));
+      setTexts((prev) => adoptTexts(prev, [row]));
+      // It arrives by broadcast and from the database. Once is enough.
+      if (announcedRef.current.has(row.id)) return;
+      announcedRef.current.add(row.id);
+      void decryptRows([row]);
+      if (user?.id) {
+        void writeMessages(user.id, conversationId, [row]);
+        noteMessage(user.id, row);
+      }
+      if (row.sender_id === user?.id) return;
+      playIncomingMessage();
+      void handleAcknowledgeDelivery(conversationId);
+      if (document.visibilityState === 'visible') void handleMarkConversationRead(conversationId);
+    },
+    [conversationId, user?.id, decryptRows, handleAcknowledgeDelivery, handleMarkConversationRead],
+  );
 
   const refreshKey = useCallback(async () => {
     const key = await getConversationKey(conversationId).catch(() => null);
@@ -792,16 +874,7 @@ export default function ChatRoomPage() {
           table: 'messages',
           filter: `conversation_id=eq.${conversationId}`,
         },
-        (payload) => {
-          const row = payload.new as Message;
-          if (hiddenIdsRef.current.has(row.id)) return;
-          setMessages((prev) => (prev.some((item) => item.id === row.id) ? prev : [...prev, row]));
-          void decryptRows([row]);
-          if (user?.id) void writeMessages(user.id, conversationId, [row]);
-          if (row.sender_id !== user.id) playIncomingMessage();
-          void handleAcknowledgeDelivery(conversationId);
-          if (document.visibilityState === 'visible') void handleMarkConversationRead(conversationId);
-        },
+        (payload) => receiveRow(payload.new as Message),
       )
       .on(
         'postgres_changes',
@@ -996,12 +1069,7 @@ export default function ChatRoomPage() {
       )
       .on('broadcast', { event: 'message' }, ({ payload }) => {
         const row = (payload as { row?: Message } | null)?.row;
-        if (!row?.id) return;
-        setMessages((prev) => (prev.some((item) => item.id === row.id) ? prev : [...prev, row]));
-        void decryptRows([row]);
-        if (row.sender_id !== user.id) playIncomingMessage();
-        void handleAcknowledgeDelivery(conversationId);
-        if (document.visibilityState === 'visible') void handleMarkConversationRead(conversationId);
+        if (row?.id) receiveRow(row);
       })
       .on('broadcast', { event: 'message_deleted' }, ({ payload }) => {
         const messageId = (payload as { messageId?: string } | null)?.messageId;
@@ -1054,7 +1122,7 @@ export default function ChatRoomPage() {
       channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [conversationId, user?.id, decryptRows, refreshKey, refreshReactions, refreshReceipts, handleAcknowledgeDelivery, handleMarkConversationRead, pulseReaction, forgetReaction]);
+  }, [conversationId, user?.id, decryptRows, receiveRow, refreshKey, refreshReactions, refreshReceipts, pulseReaction, forgetReaction]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -1105,23 +1173,27 @@ export default function ChatRoomPage() {
     }
   }, []);
 
-  useEffect(() => {
-    if (loading) return;
-    pinToBottom();
-  }, [loading, pinToBottom]);
+  const ready = !loading && Boolean(conversation);
+  useLayoutEffect(() => {
+    if (ready) pinToBottom();
+  }, [ready, conversationId, pinToBottom]);
 
   // A new message only changes `messages.length`. Media inside an existing
   // bubble changes the scroll height without changing the count, so the
   // viewport used to stay parked above the newest message. Re-pin whenever the
   // content actually grows, but only while the reader is following the chat.
   useEffect(() => {
-    if (loading) return;
+    if (!ready) return;
+    const added = messages.length - shownCountRef.current;
+    const opening = shownCountRef.current === 0;
+    shownCountRef.current = messages.length;
     if (atBottomRef.current) {
-      pinToBottom('smooth');
-    } else {
+      // Opening a chat lands on the newest message without scrolling there.
+      pinToBottom(opening || added !== 1 ? 'auto' : 'smooth');
+    } else if (added > 0) {
       setShowNewMessages(true);
     }
-  }, [messages.length, loading, pinToBottom]);
+  }, [messages.length, ready, pinToBottom]);
 
   useEffect(() => {
     const content = contentRef.current;
@@ -1154,7 +1226,7 @@ export default function ChatRoomPage() {
       if (scrollTimeoutRef.current !== null) window.clearTimeout(scrollTimeoutRef.current);
       scrollTimeoutRef.current = null;
     };
-  }, []);
+  }, [ready]);
 
   const handleScroll = () => {
     const el = listRef.current;
@@ -1194,12 +1266,34 @@ export default function ChatRoomPage() {
     [members, user?.id],
   );
 
+  // Grouped once per change instead of searched again for every bubble.
+  const receiptsByMessage = useMemo(() => {
+    const map = new Map<string, MessageReceipt[]>();
+    for (const row of receipts) {
+      if (row.user_id === user?.id) continue;
+      const rows = map.get(row.message_id);
+      if (rows) rows.push(row);
+      else map.set(row.message_id, [row]);
+    }
+    return map;
+  }, [receipts, user?.id]);
+  const reactionsByMessage = useMemo(() => {
+    const map = new Map<string, MessageReaction[]>();
+    for (const row of reactions) {
+      const rows = map.get(row.message_id);
+      if (rows) rows.push(row);
+      else map.set(row.message_id, [row]);
+    }
+    return map;
+  }, [reactions]);
+  const otherMembers = useMemo(
+    () => members.filter((m) => m.user_id !== user?.id),
+    [members, user?.id],
+  );
+
   const receiptFor = useCallback(
     (messageId: string): ReceiptState => {
-      const otherMembers = members.filter((m) => m.user_id !== user?.id);
-      const rows = receipts.filter(
-        (row) => row.message_id === messageId && row.user_id !== user?.id,
-      );
+      const rows = receiptsByMessage.get(messageId) ?? NO_RECEIPTS;
 
       if (conversation?.type === 'group' && otherMembers.length > 0) {
         const readCount = otherMembers.filter((m) =>
@@ -1218,7 +1312,7 @@ export default function ChatRoomPage() {
       if (rows.some((row) => row.delivered_at)) return 'delivered';
       return 'sent';
     },
-    [conversation?.type, members, receipts, user?.id],
+    [conversation?.type, otherMembers, receiptsByMessage],
   );
 
   const flashMessage = useCallback((messageId: string) => {
@@ -1362,8 +1456,15 @@ export default function ChatRoomPage() {
   };
 
   const handleOptimistic = (temp: Message) => {
+    const plain = (temp as Message & { optimistic_plaintext?: string }).optimistic_plaintext;
+    if (typeof plain === 'string') {
+      // The text is known, so the bubble is complete in its first frame.
+      setTexts((prev) => ({ ...prev, [temp.id]: plain }));
+      if (user?.id) noteMessage(user.id, temp, plain);
+    } else {
+      void decryptRows([temp]);
+    }
     setMessages((prev) => [...prev, temp]);
-    void decryptRows([temp]);
     atBottomRef.current = true;
   };
 
@@ -1372,12 +1473,18 @@ export default function ChatRoomPage() {
   };
 
   const handleSent = (row: Message, tempId?: string) => {
-    setMessages((prev) => {
-      const withoutTemp = tempId ? prev.filter((item) => item.id !== tempId) : prev;
-      return withoutTemp.some((item) => item.id === row.id) ? withoutTemp : [...withoutTemp, row];
-    });
-    void decryptRows([row]);
-    atBottomRef.current = true;
+    announcedRef.current.add(row.id);
+    // The stored row takes over the bubble that is already on screen.
+    setTexts((prev) => adoptTexts(prev, [row]));
+    setMessages((prev) => mergeMessages(prev, [row]));
+    if (user?.id) {
+      void writeMessages(user.id, conversationId, [row]);
+      noteMessage(user.id, row);
+    }
+    if (!tempId) {
+      void decryptRows([row]);
+      atBottomRef.current = true;
+    }
     void channelRef.current?.send({
       type: 'broadcast',
       event: 'message',
@@ -1753,6 +1860,7 @@ export default function ChatRoomPage() {
       } else {
         await deleteMessageForMe(deleting.id);
         hiddenIdsRef.current.add(deleting.id);
+        writeHiddenMessageIds(conversationId, hiddenIdsRef.current);
         setMessages((prev) => prev.filter((item) => item.id !== deleting.id));
         toast.success('Deleted for you.');
       }
@@ -1873,7 +1981,28 @@ export default function ChatRoomPage() {
     setMessages((prev) => prev.filter((message) => message.id !== messageId));
   }, []);
 
-  if (loading) {
+  // Android's back button leaves message selection before it leaves the chat.
+  useBackCloses(selectMode, () => exitSelect());
+
+  // The bubbles call through this, so they keep the same functions between
+  // renders and only redraw when their own message changes.
+  const bubbleRef = useRef<BubbleHandlers | null>(null);
+  const bubble = useMemo<BubbleHandlers>(
+    () => ({
+      onReply: (message) => bubbleRef.current?.onReply(message),
+      onReact: (messageId, emoji) => bubbleRef.current?.onReact(messageId, emoji),
+      onCopy: (text) => bubbleRef.current?.onCopy(text),
+      onForward: (message, text) => bubbleRef.current?.onForward(message, text),
+      onShare: (message, text) => bubbleRef.current?.onShare(message, text),
+      onEdit: (message) => bubbleRef.current?.onEdit(message),
+      onPin: (message) => bubbleRef.current?.onPin(message),
+      onJumpToReply: (messageId) => bubbleRef.current?.onJumpToReply(messageId),
+    }),
+    [],
+  );
+
+  // Waiting for the chat's own details is still loading, not an error.
+  if (loading || (!conversation && !error)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex h-16 shrink-0 items-center gap-3 border-b border-border px-4">
@@ -1899,7 +2028,7 @@ export default function ChatRoomPage() {
     );
   }
 
-  if (error || !conversation) {
+  if (!conversation || (error && !messages.length)) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
         <div className="flex h-14 w-14 items-center justify-center rounded-full border border-border bg-card">
@@ -1935,6 +2064,23 @@ export default function ChatRoomPage() {
   };
 
   const typingEntry = Object.values(typingUsers)[0];
+
+  bubbleRef.current = {
+    onReply: (target) =>
+      setReplyTo({
+        id: target.id,
+        text: texts[target.id] ?? null,
+        senderName: nameFor(target.sender_id),
+        type: target.msg_type,
+      }),
+    onReact: (messageId, emoji) => void toggleReaction(messageId, emoji),
+    onCopy: (text) => void copyText(text),
+    onForward: (target, text) => void openForward(target, text),
+    onShare: (target, text) => void shareMessage(target, text),
+    onEdit: handleEdit,
+    onPin: (target) => void togglePin(target),
+    onJumpToReply: (messageId) => void jumpToMessage(messageId),
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -2058,7 +2204,7 @@ export default function ChatRoomPage() {
             const isOwn = message.sender_id === user?.id;
 
             return (
-              <Fragment key={message.id}>
+              <Fragment key={stableId(message.id)}>
                 {showDate && <DateDivider iso={message.created_at} />}
                 <div
                   id={`message-${message.id}`}
@@ -2088,32 +2234,25 @@ export default function ChatRoomPage() {
                     senderName={nameFor(message.sender_id)}
                     showSender={showSender && conversation.type === 'group'}
                     reply={replyPreviewFor(message)}
-                    reactions={reactions.filter((row) => row.message_id === message.id)}
+                    reactions={reactionsByMessage.get(message.id) ?? NO_REACTIONS}
                     reactionPulse={reactionPulse}
                     currentUserId={user?.id ?? ''}
                     receipt={receiptFor(message.id)}
                     now={now}
                     onExpired={() => handleExpired(message.id)}
-                    onReply={(target) =>
-                      setReplyTo({
-                        id: target.id,
-                        text: texts[target.id] ?? null,
-                        senderName: nameFor(target.sender_id),
-                        type: target.msg_type,
-                      })
-                    }
-                    onReact={(messageId, emoji) => void toggleReaction(messageId, emoji)}
-                    onCopy={(text) => void copyText(text)}
-                    onForward={(target, text) => void openForward(target, text)}
-                    onShare={(target, text) => void shareMessage(target, text)}
+                    onReply={bubble.onReply}
+                    onReact={bubble.onReact}
+                    onCopy={bubble.onCopy}
+                    onForward={bubble.onForward}
+                    onShare={bubble.onShare}
                     onShareToMovements={(target, text) => {
                       setShareTarget({ message: target, body: text });
                     }}
-                    onEdit={handleEdit}
+                    onEdit={bubble.onEdit}
                     onDelete={(target) => setDeleting(target)}
-                    onPin={(target) => void togglePin(target)}
+                    onPin={bubble.onPin}
                     isPinned={pins.some((pin) => pin.message_id === message.id)}
-                    onJumpToReply={(targetId) => void jumpToMessage(targetId)}
+                    onJumpToReply={bubble.onJumpToReply}
                     movementId={message.movement_id}
                     onOpenMovement={(movementId) =>
                       navigate(`/app/movements?story=${movementId}`)

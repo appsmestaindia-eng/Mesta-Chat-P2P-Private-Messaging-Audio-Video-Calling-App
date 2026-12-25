@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight, Lock, MessageSquare, Pin, Plus, Search, ShieldCheck, UserPlus, Users } from 'lucide-react';
 import { ProfilePopup } from '@/components/profile/ProfilePopup';
-import { fetchSecretConversationIds } from '@/lib/secretChats';
+import { fetchSecretConversationIds, readSecretConversationIds } from '@/lib/secretChats';
+import { applyMessage, readList, sortConversations, writeList } from '@/lib/chatMemory';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,7 +27,7 @@ import { toast } from 'sonner';
 import { decryptMessage } from '@/lib/e2ee';
 import { avatarUrl } from '@/services/storage';
 import { cn } from '@/lib/utils';
-import type { ConversationSummary, MessageType } from '@/types/types';
+import type { ConversationSummary, Message, MessageType } from '@/types/types';
 import { PushStatusBanner } from '@/components/notifications/PushStatusBanner';
 import { CreateGroupDialog } from '@/components/chat/CreateGroupDialog';
 import { readConversationList, writeConversationList } from '@/lib/conversationListCache';
@@ -74,8 +75,11 @@ function conversationName(summary: ConversationSummary): string {
 export default function ChatsPage() {
   const [groupOpen, setGroupOpen] = useState(false);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
-  const [secretIds, setSecretIds] = useState<string[]>([]);
   const { user } = useAuth();
+  // Null until known, so a vaulted chat is never drawn even for a moment.
+  const [secretIds, setSecretIds] = useState<string[] | null>(() =>
+    user ? readSecretConversationIds(user.id) : null,
+  );
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -104,7 +108,11 @@ export default function ChatsPage() {
         }
         navigate(`/app/chats/${encodeURIComponent(chatId)}`, { replace: true });
       })
-      .catch(fallBack);
+      .catch(() => {
+        // The connection failed, which says nothing about the chat. The room
+        // opens from this phone's saved copy and retries by itself.
+        if (!cancelled) navigate(`/app/chats/${encodeURIComponent(chatId)}`, { replace: true });
+      });
     return () => {
       cancelled = true;
     };
@@ -127,15 +135,21 @@ export default function ChatsPage() {
     setShowWelcome(false);
   }
 
-  const [summaries, setSummaries] = useState<ConversationSummary[]>([]);
-  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
+  // Coming back to the list shows it as it was, then refreshes it.
+  const [initial] = useState(() => readList(user?.id));
+  const [summaries, setSummaries] = useState<ConversationSummary[]>(initial?.rows ?? []);
+  const [pinnedIds, setPinnedIds] = useState<string[]>(initial?.pinned ?? []);
+  const [previews, setPreviews] = useState<Record<string, string>>(initial?.previews ?? {});
+  const [loading, setLoading] = useState(!initial);
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [query, setQuery] = useState('');
   const mountedRef = useRef(true);
   const decryptingRef = useRef<Set<string>>(new Set());
+  // Requests overlap when messages arrive quickly. Only the newest one counts,
+  // otherwise a slow old answer puts the chats back in their old order.
+  const loadTokenRef = useRef(0);
+  const shownRef = useRef(Boolean(initial));
 
   useEffect(() => {
     mountedRef.current = true;
@@ -175,12 +189,33 @@ export default function ChatsPage() {
     });
   }, []);
 
+  useEffect(() => {
+    if (user?.id && shownRef.current) {
+      writeList(user.id, { rows: summaries, previews, pinned: pinnedIds });
+    }
+  }, [user?.id, summaries, previews, pinnedIds]);
+
   const load = useCallback(
     async (silent = false) => {
-      if (!silent) setLoading(true);
+      const token = ++loadTokenRef.current;
+      const isCurrent = () => mountedRef.current && loadTokenRef.current === token;
+      if (!silent && !shownRef.current) {
+        setLoading(true);
+        // The list saved on this phone fills the screen while the server answers.
+        if (user?.id) {
+          void readConversationList(user.id).then((saved) => {
+            if (!saved || !mountedRef.current || shownRef.current) return;
+            shownRef.current = true;
+            setSummaries(saved);
+            setLoading(false);
+            void decryptPreviews(saved);
+          });
+        }
+      }
       try {
         const rows = await fetchConversationSummaries();
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
+        shownRef.current = true;
         setSummaries(rows);
         setError(null);
         setFromCache(false);
@@ -191,21 +226,23 @@ export default function ChatsPage() {
         // Keep a copy so the list can render with no network at all.
         if (user?.id) void writeConversationList(user.id, rows);
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!isCurrent()) return;
         // No network: fall back to the last list we saw instead of an error
         // screen. The rows are ciphertext, so nothing readable is exposed.
         const cached = user?.id ? await readConversationList(user.id) : null;
-        if (!mountedRef.current) return;
-        if (cached) {
-          setSummaries(cached);
+        if (!isCurrent()) return;
+        if (cached || shownRef.current) {
+          if (cached && !shownRef.current) setSummaries(cached);
+          shownRef.current = true;
           setError(null);
-          setFromCache(true);
+          setFromCache(!navigator.onLine);
+          if (!cached) return;
           void decryptPreviews(cached);
         } else {
           setError(err instanceof Error ? err.message : 'Conversations could not be loaded.');
         }
       } finally {
-        if (mountedRef.current) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     },
     [decryptPreviews, user?.id],
@@ -235,7 +272,16 @@ export default function ChatsPage() {
 
     const channel = supabase
       .channel('chats-list')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, schedule)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        // Move the chat to the top now; the reload below settles the details.
+        const row = payload.new as Message;
+        setSummaries((prev) => {
+          const next = applyMessage(prev, row, user.id);
+          void decryptPreviews(next.filter((item) => item.id === row.conversation_id));
+          return next;
+        });
+        schedule();
+      })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages' }, schedule)
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations' }, schedule)
       .subscribe();
@@ -244,7 +290,7 @@ export default function ChatsPage() {
       if (timer) window.clearTimeout(timer);
       void supabase.removeChannel(channel);
     };
-  }, [load, user]);
+  }, [load, user, decryptPreviews]);
 
   useEffect(() => {
     const handleResync = () => {
@@ -263,7 +309,9 @@ export default function ChatsPage() {
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     // Vaulted conversations never appear here, and never match search.
-    const visible = summaries.filter((summary) => !secretIds.includes(summary.id));
+    const visible = secretIds
+      ? summaries.filter((summary) => !secretIds.includes(summary.id))
+      : [];
     const base = needle
       ? visible.filter((summary) =>
           [summary.peer_display_name, summary.peer_username, summary.title].some((value) =>
@@ -272,12 +320,8 @@ export default function ChatsPage() {
         )
       : visible;
 
-    // Pinned chats float to the top, keeping their relative order.
-    return [...base].sort((a, b) => {
-      const aPinned = pinnedIds.includes(a.id) ? 1 : 0;
-      const bPinned = pinnedIds.includes(b.id) ? 1 : 0;
-      return bPinned - aPinned;
-    });
+    // Pinned chats float to the top; below them the newest message comes first.
+    return sortConversations(base, pinnedIds);
   }, [summaries, query, pinnedIds, secretIds]);
 
   const toggleChatPin = async (conversationId: string) => {
@@ -317,6 +361,7 @@ export default function ChatsPage() {
     return text && text.trim().length > 0 ? text : 'Encrypted message';
   };
 
+  const waiting = loading || (secretIds === null && !error);
   const totalUnread = summaries.reduce((sum, summary) => sum + (summary.unread_count ?? 0), 0);
 
   return (
@@ -392,7 +437,7 @@ export default function ChatsPage() {
             className="h-12 pl-9"
           />
         </div>
-        {!loading && summaries.length > 0 && (
+        {!waiting && summaries.length > 0 && (
           <p className="ed-meta mt-3">
             {summaries.length} {summaries.length === 1 ? 'conversation' : 'conversations'} · end-to-end
             encrypted
@@ -400,7 +445,7 @@ export default function ChatsPage() {
         )}
       </div>
 
-      {loading && (
+      {waiting && (
         <ul>
           {Array.from({ length: 6 }).map((_, index) => (
             <li key={index} className="flex items-center gap-3 border-b border-border px-4 py-3 md:px-6">
@@ -414,13 +459,13 @@ export default function ChatsPage() {
         </ul>
       )}
 
-      {!loading && fromCache && (
+      {!waiting && fromCache && (
         <div className="mx-4 mb-2 rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground md:mx-6">
           Offline — showing your saved chats. They refresh on their own when the connection returns.
         </div>
       )}
 
-      {!loading && error && (
+      {!waiting && error && (
         <div className="px-4 py-12 text-center md:px-6">
           <p className="font-serif text-xl font-bold">Conversations unavailable</p>
           <p className="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">{error}</p>
@@ -430,7 +475,7 @@ export default function ChatsPage() {
         </div>
       )}
 
-      {!loading && !error && summaries.length === 0 && (
+      {!waiting && !error && summaries.length === 0 && (
         <div className="px-4 py-16 text-center md:px-6">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-border bg-card">
             <MessageSquare className="h-6 w-6 text-muted-foreground" />
@@ -449,7 +494,7 @@ export default function ChatsPage() {
         </div>
       )}
 
-      {!loading && !error && summaries.length > 0 && filtered.length === 0 && (
+      {!waiting && !error && summaries.length > 0 && filtered.length === 0 && (
         <div className="px-4 py-12 text-center md:px-6">
           <p className="font-serif text-xl font-bold">No matches</p>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -461,7 +506,7 @@ export default function ChatsPage() {
         </div>
       )}
 
-      {!loading && !error && filtered.length > 0 && (
+      {!waiting && !error && filtered.length > 0 && (
         <ul>
           {filtered.map((summary) => {
             const name = conversationName(summary);

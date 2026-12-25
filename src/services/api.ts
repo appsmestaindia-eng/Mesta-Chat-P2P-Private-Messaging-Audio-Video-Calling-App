@@ -1,3 +1,4 @@
+import { withRetry } from '@/lib/withRetry';
 import { supabase } from '@/db/supabase';
 import { setNativeMute } from '@/lib/androidApp';
 import { getCachedProfiles, putProfiles } from '@/lib/profileCache';
@@ -132,9 +133,11 @@ export async function touchLastSeen(): Promise<void> {
 /* ------------------------------------------------------------- conversations */
 
 export async function fetchConversationSummaries(): Promise<ConversationSummary[]> {
-  const { data, error } = await supabase.rpc('conversation_summaries');
-  if (error) throw new Error(error.message);
-  return Array.isArray(data) ? (data as ConversationSummary[]) : [];
+  return withRetry(async () => {
+    const { data, error } = await supabase.rpc('conversation_summaries');
+    if (error) throw new Error(error.message);
+    return Array.isArray(data) ? (data as ConversationSummary[]) : [];
+  });
 }
 
 export async function createConversation(
@@ -209,13 +212,15 @@ export async function fetchContacts(): Promise<ContactEntry[]> {
 }
 
 export async function fetchConversation(id: string): Promise<Conversation | null> {
-  const { data, error } = await supabase
-    .from('conversations')
-    .select('*')
-    .eq('id', id)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return data;
+  return withRetry(async () => {
+    const { data, error } = await supabase
+      .from('conversations')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return data;
+  });
 }
 
 export interface MemberRow {
@@ -379,19 +384,21 @@ export async function fetchMessages(
   const options: FetchMessagesOptions =
     typeof beforeOrOptions === 'string' ? { before: beforeOrOptions } : (beforeOrOptions ?? {});
 
-  let query = supabase
-    .from('messages')
-    .select(MESSAGE_COLUMNS)
-    .eq('conversation_id', conversationId)
-    .order('created_at', { ascending: false })
-    .limit(options.limit ?? PAGE);
+  return withRetry(async () => {
+    let query = supabase
+      .from('messages')
+      .select(MESSAGE_COLUMNS)
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false })
+      .limit(options.limit ?? PAGE);
 
-  if (options.before) query = query.lt('created_at', options.before);
-  if (options.since) query = query.gt('created_at', options.since);
+    if (options.before) query = query.lt('created_at', options.before);
+    if (options.since) query = query.gt('created_at', options.since);
 
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return Array.isArray(data) ? (data as unknown as Message[]) : [];
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return Array.isArray(data) ? (data as unknown as Message[]) : [];
+  });
 }
 
 /**
@@ -651,12 +658,34 @@ export async function executeDueMessageDeletions(): Promise<number> {
 }
 
 /** Message ids this account has hidden in a conversation. */
+const hiddenKey = (conversationId: string) => `mesta:hidden:${conversationId}`;
+
+/** Messages deleted for me, as last seen. Read before the server answers. */
+export function readHiddenMessageIds(conversationId: string): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(hiddenKey(conversationId)) ?? '[]') as string[]);
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeHiddenMessageIds(conversationId: string, ids: Set<string>): void {
+  try {
+    if (ids.size) localStorage.setItem(hiddenKey(conversationId), JSON.stringify([...ids]));
+    else localStorage.removeItem(hiddenKey(conversationId));
+  } catch {
+    // Storage full or blocked: the server list is still applied each time.
+  }
+}
+
 export async function fetchHiddenMessageIds(conversationId: string): Promise<Set<string>> {
   const { data, error } = await supabase.rpc('fetch_hidden_message_ids', {
     p_conversation_id: conversationId,
   });
-  if (error) return new Set();
-  return new Set(((data ?? []) as string[]).map(String));
+  if (error) return readHiddenMessageIds(conversationId);
+  const ids = new Set(((data ?? []) as string[]).map(String));
+  writeHiddenMessageIds(conversationId, ids);
+  return ids;
 }
 
 /**

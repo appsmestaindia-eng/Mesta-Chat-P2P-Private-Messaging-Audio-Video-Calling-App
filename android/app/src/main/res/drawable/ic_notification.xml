@@ -1,5 +1,9 @@
+<!-- The Mesta mark as a one-colour shape: Android ignores everything but its outline. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M4,2h16a2,2 0,0 1,2 2v12a2,2 0,0 1,-2 2H6l-4,4V4a2,2 0,0 1,2 -2z"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.1" android:strokeLineCap="round"
+        android:pathData="M6.4,11V7.4a5.6,5.6 0,0 1,11.2 0V11"/>
+    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="0.8"
+        android:strokeLineJoin="round"
+        android:pathData="M4.3,11.1H8L12,17.2L16,11.1H19.7V21H15.9V16.4L12,22.5L8.1,16.4V21H4.3z"/>
 </vector>

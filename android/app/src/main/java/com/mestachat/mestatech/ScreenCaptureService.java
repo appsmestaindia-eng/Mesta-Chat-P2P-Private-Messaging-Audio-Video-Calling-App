@@ -54,6 +54,7 @@ public class ScreenCaptureService extends Service {
         NotificationChannels.create(this);
         Notification notification = new NotificationCompat.Builder(this, NotificationChannels.SCREEN)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(NotificationChannels.BRAND)
             .setContentTitle("Mesta Chat is sharing your screen")
             .setOngoing(true)
             .build();

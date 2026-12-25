@@ -15,6 +15,9 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import androidx.core.splashscreen.SplashScreen;
+import androidx.activity.OnBackPressedCallback;
+import android.os.SystemClock;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -44,6 +47,7 @@ public class MainActivity extends BridgeActivity {
     private static volatile String openChat = "";
     private static volatile boolean returnToBack;
     private static volatile boolean callActive;
+    private static volatile boolean pageShown;
     private boolean choosingScreen;
     /** Screenshot holds from the page: secret chats and profile views. */
     public static class SecureBridge {
@@ -63,10 +67,21 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // The logo stays up until the page has drawn the same logo, or for
+        // three seconds at most.
+        pageShown = false;
+        long started = SystemClock.elapsedRealtime();
+        SplashScreen.installSplashScreen(this).setKeepOnScreenCondition(
+            () -> !pageShown && SystemClock.elapsedRealtime() - started < 3000);
         captureLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             result -> {
                 if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+                    emit("mesta:screen-denied");
+                    return;
+                }
+                // The call can end while Android is still asking.
+                if (!callActive) {
                     emit("mesta:screen-denied");
                     return;
                 }
@@ -86,6 +101,16 @@ public class MainActivity extends BridgeActivity {
         webView.addJavascriptInterface(new SecureBridge(), "MestaSecure");
         webView.loadUrl(getBridge().getLocalUrl());
         if (savedInstanceState == null) handleIncoming(getIntent());
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                // The page decides. On the chat list the app goes to the
+                // background and stays ready, like other messengers.
+                webView.evaluateJavascript("!!(window.__mestaBack && window.__mestaBack())", handled -> {
+                    if (!"true".equals(handled)) moveTaskToBack(true);
+                });
+            }
+        });
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(this)) {
             requestNotificationPermission();
@@ -187,6 +212,10 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    static void pageShown() {
+        pageShown = true;
+    }
+
     static boolean hasPage() {
         return instance != null;
     }
@@ -203,6 +232,8 @@ public class MainActivity extends BridgeActivity {
         callActive = active;
         MainActivity activity = instance;
         if (activity == null) return;
+        // Nothing may keep recording the screen once the call is over.
+        if (!active) activity.stopService(new Intent(activity, ScreenCaptureService.class));
         activity.runOnUiThread(() -> {
             activity.updateAutoPip();
             // The call ended in the small window: close it instead of showing chats in it.
@@ -279,20 +310,22 @@ public class MainActivity extends BridgeActivity {
     }
 
     /** If the page never reports back, say that the reply is still waiting. */
-    static void expectReply(Context context, String chatId) {
+    static void expectReply(Context context, String chatId, String text) {
         Runnable late = () -> ChatNotifications.replyPending(context, chatId);
-        Runnable previous = PENDING_REPLIES.put(chatId, late);
+        Runnable previous = PENDING_REPLIES.put(chatId + '\n' + text, late);
         if (previous != null) HANDLER.removeCallbacks(previous);
-        HANDLER.postDelayed(late, 20_000);
+        HANDLER.postDelayed(late, 25_000);
     }
 
     static void replyFinished(Context context, String chatId, String text, boolean sent) {
         HANDLER.post(() -> {
-            Runnable late = PENDING_REPLIES.remove(chatId);
-            if (late != null) HANDLER.removeCallbacks(late);
+            // Both pages may report the same reply; the first one counts.
+            Runnable late = PENDING_REPLIES.remove(chatId + '\n' + text);
+            if (late == null) return;
+            HANDLER.removeCallbacks(late);
             if (sent) ChatNotifications.addOwnReply(context, chatId, text);
             else ChatNotifications.replyPending(context, chatId);
-            finishBackgroundAction();
+            ReplyService.finished();
         });
     }
 

@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,6 +30,7 @@ type Mode = 'photo' | 'video';
  * controls all live in our own UI — no external camera app is ever launched.
  */
 export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
+  useBackCloses(open, onClose);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);

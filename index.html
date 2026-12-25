@@ -150,10 +150,11 @@
     </div>
     <div id="root"></div>
     <script>
-      // The Android app opens straight into the chats, with no splash.
-      if (window.MestaNative || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
-        var nativeSplash = document.getElementById('mesta-splash');
-        if (nativeSplash) nativeSplash.parentNode.removeChild(nativeSplash);
+      // The Android app holds its own logo screen until this one is drawn.
+      if (window.MestaNative && window.MestaNative.pageShown) {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () { window.MestaNative.pageShown(); });
+        });
       }
     </script>
     <script>

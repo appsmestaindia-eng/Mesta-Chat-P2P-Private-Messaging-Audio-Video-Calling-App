@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Pause, Play, ShieldCheck, ShieldOff, X } from 'lucide-react';
 import { setSecureMode, secureModeSupported } from '@/lib/mestaSecure';
@@ -85,6 +86,7 @@ function VoicePlayer({ url }: { url: string }) {
  * left behind for the history list to reopen.
  */
 export function ViewOnceViewer({ content, msgType, senderName, onClose }: ViewOnceViewerProps) {
+  useBackCloses(true, onClose);
   const [captureBlocked] = useState(() => secureModeSupported());
 
   // Native capture block for as long as the content is on screen.

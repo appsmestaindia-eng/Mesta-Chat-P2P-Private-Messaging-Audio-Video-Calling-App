@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import {
   ChevronDown,
   ChevronUp,
@@ -186,6 +187,7 @@ export default function MovementCardStack({
   const [viewportW, setViewportW] = useState(0);
   const [burst, setBurst] = useState(0);
   const [fullView, setFullView] = useState(false);
+  useBackCloses(fullView, () => setFullView(false));
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);

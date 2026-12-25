@@ -205,7 +205,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
     const minutes = Math.floor((remaining % 3_600_000) / 60_000);
     const seconds = Math.floor((remaining % 60_000) / 1000);
     return (
-      <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-background px-6">
+      <div data-app-lock className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-background px-6">
         <div className="flex h-16 w-16 items-center justify-center rounded-full bg-destructive/10">
           <ShieldAlert className="h-7 w-7 text-destructive" />
         </div>
@@ -251,7 +251,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
     };
 
     return (
-      <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-background px-6">
+      <div data-app-lock className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-background px-6">
         <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
           <Lock className="h-7 w-7 text-primary" />
         </div>
@@ -322,7 +322,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-background px-6">
+    <div data-app-lock className="fixed inset-0 z-[60] flex flex-col items-center justify-center gap-5 bg-background px-6">
       <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
         <Lock className="h-7 w-7 text-primary" />
       </div>

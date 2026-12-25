@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import { playRecordCancel, playRecordStart, playRecordStop } from '@/lib/sounds';
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
@@ -143,6 +144,9 @@ export function MessageComposer({
   const [emojiOpen, setEmojiOpen] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const measuredRef = useRef(0);
+  /** Texts go out one after another, so quick messages keep their order. */
+  const sendQueueRef = useRef<Promise<void>>(Promise.resolve());
   const fileRef = useRef<HTMLInputElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -164,6 +168,10 @@ export function MessageComposer({
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const grew = text.length > measuredRef.current;
+    measuredRef.current = text.length;
+    // Measuring resizes the whole chat, so typing within a line skips it.
+    if (grew && el.style.height && el.scrollHeight <= el.clientHeight) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
   }, [text]);
@@ -247,9 +255,19 @@ export function MessageComposer({
       optimistic_plaintext: body,
     } as unknown as Message);
     setText('');
-    onCancelReply();
-    setSending(true);
+    if (replyId) onCancelReply();
+    // The bubble is on screen, so the next message can be typed and sent now.
+    sendQueueRef.current = sendQueueRef.current.then(() =>
+      deliverText(messageId, tempId, body, replyId),
+    );
+  };
 
+  const deliverText = async (
+    messageId: string,
+    tempId: string,
+    body: string,
+    replyId: string | null,
+  ) => {
     let encrypted: { ciphertext: string; iv: string } | null = null;
     try {
       encrypted = await encryptMessage(conversationId, body);
@@ -286,8 +304,6 @@ export function MessageComposer({
         onSendFailed(tempId);
         toast.error(err instanceof Error ? err.message : 'Message could not be sent.');
       }
-    } finally {
-      setSending(false);
     }
   };
 
@@ -385,6 +401,8 @@ export function MessageComposer({
       return null;
     });
   };
+
+  useBackCloses(Boolean(pendingMedia) && !uploading, discardMedia);
 
   const uploadAndSend = async (file: File, type: MessageType, captionText: string) => {
     if (!userId) throw new Error('Not signed in.');

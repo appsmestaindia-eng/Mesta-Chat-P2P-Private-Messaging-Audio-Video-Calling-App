@@ -9,6 +9,8 @@ interface AndroidBridge {
   stopScreenShare?: () => void;
   replyResult?: (conversationId: string, text: string, sent: boolean) => void;
   actionDone?: () => void;
+  keepReply?: (payload: string) => void;
+  pageShown?: () => void;
   setOpenChat?: (conversationId: string) => void;
   setMutedChat?: (conversationId: string, until: number) => void;
   setCallActive?: (active: boolean) => void;

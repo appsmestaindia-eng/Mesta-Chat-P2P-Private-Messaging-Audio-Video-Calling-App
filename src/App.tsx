@@ -10,6 +10,7 @@ import { AuthProvider } from '@/contexts/AuthContext';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { CallProvider } from '@/contexts/CallContext';
 import { GroupCallProvider } from '@/contexts/GroupCallContext';
+import { useAndroidBack } from '@/hooks/useAndroidBack';
 import { useNotificationReply } from '@/hooks/useNotificationReply';
 import { useCallNotificationAction } from '@/hooks/useCallNotificationAction';
 import { adminRoutes, appRoutes, publicRoutes } from './routes';
@@ -19,6 +20,7 @@ import { adminRoutes, appRoutes, publicRoutes } from './routes';
 const NotificationReplyBridge: React.FC = () => {
   useNotificationReply();
   useCallNotificationAction();
+  useAndroidBack();
   return null;
 };
 

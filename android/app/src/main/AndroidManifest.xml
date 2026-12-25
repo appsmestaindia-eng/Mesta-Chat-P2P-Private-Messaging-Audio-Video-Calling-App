@@ -77,6 +77,12 @@
             </intent-filter>
         </service>
 
+        <!-- Sends a reply typed into a notification, without opening the app. -->
+        <service
+            android:name=".ReplyService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
         <service
             android:name=".ScreenCaptureService"
             android:exported="false"

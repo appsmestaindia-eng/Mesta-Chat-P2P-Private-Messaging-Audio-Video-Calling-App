@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import { useAndroidCallWindow } from '@/hooks/useAndroidCallWindow';
 import {
   AlertCircle,
@@ -81,6 +82,10 @@ export function CallOverlay() {
   }, [onCallScreen]);
   const inSmallWindow = useAndroidCallWindow(phase === 'active' || phase === 'connecting' || phase === 'outgoing');
   const minimized = !inSmallWindow && (manualMinimized || shouldAutoFloat(phase, onCallScreen));
+  // Back shrinks a running call. A ringing one stays until it is answered.
+  useBackCloses(phase !== 'idle' && !minimized && !inSmallWindow, () => {
+    if (phase !== 'incoming' && phase !== 'ended') setManualMinimized(true);
+  });
 
 
   const callId = call?.id;

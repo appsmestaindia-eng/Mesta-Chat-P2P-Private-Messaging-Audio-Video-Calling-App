@@ -80,7 +80,7 @@ final class PushHandler {
         String url = value(data, "url").isEmpty() ? "/app" : value(data, "url");
         NotificationCompat.Builder builder = base(context, NotificationChannels.MESSAGES, data)
             .setContentIntent(ChatNotifications.action(
-                context, "open", ChatNotifications.json("url", url), tag, false));
+                context, "open", ChatNotifications.json("url", url), tag));
         if ("true".equals(data.get("silent"))) builder.setSilent(true);
         manager.notify(tag, 0, builder.build());
     }
@@ -122,11 +122,11 @@ final class PushHandler {
             .setOngoing(true)
             .setTimeoutAfter(RING_MS)
             .setFullScreenIntent(fullScreen, true)
-            .setContentIntent(ChatNotifications.action(context, "open", open, tag, false))
+            .setContentIntent(ChatNotifications.action(context, "open", open, tag))
             .addAction(0, isGroup ? "Join" : "Accept", ChatNotifications.action(
-                context, "call", callJson("accept", data, isGroup), tag, false))
+                context, "call", callJson("accept", data, isGroup), tag))
             .addAction(0, isGroup ? "Dismiss" : "Decline", ChatNotifications.action(
-                context, "call", callJson("reject", data, isGroup), tag, false));
+                context, "call", callJson("reject", data, isGroup), tag));
         Notification notification = builder.build();
         // Repeats the ringtone until the call is answered, declined or times out.
         notification.flags |= Notification.FLAG_INSISTENT;
@@ -154,6 +154,8 @@ final class PushHandler {
     private static NotificationCompat.Builder base(Context context, String channel, Map<String, String> data) {
         return new NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(NotificationChannels.BRAND)
+            .setLargeIcon("true".equals(data.get("redacted")) ? null : SenderPhoto.get(context, value(data, "avatarUrl")))
             .setContentTitle(value(data, "title"))
             .setContentText(value(data, "body"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)

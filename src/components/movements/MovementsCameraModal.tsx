@@ -1,3 +1,4 @@
+import { useBackCloses } from '@/hooks/useBackCloses';
 import {
   AlertCircle,
   Camera,
@@ -31,6 +32,7 @@ interface Props {
 }
 
 export function MovementsCameraModal({ open, onClose, onCapture }: Props) {
+  useBackCloses(open, onClose);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [mode, setMode] = useState<'photo' | 'video'>('photo');
   const [isRecording, setIsRecording] = useState(false);

@@ -93,12 +93,31 @@ export async function verifySecretPin(userId: string, pin: string): Promise<bool
   return candidate === settings.pin_verifier;
 }
 
+const secretKey = (userId: string) => `mesta:vault:${userId}`;
+
+/** Last known vaulted chats, or null when this phone has never asked. */
+export function readSecretConversationIds(userId: string): string[] | null {
+  try {
+    return JSON.parse(localStorage.getItem(secretKey(userId)) ?? 'null') as string[] | null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchSecretConversationIds(userId: string): Promise<string[]> {
-  const { data } = await db
+  const { data, error } = await db
     .from('secret_chats')
     .select('conversation_id')
     .eq('user_id', userId);
-  return ((data ?? []) as { conversation_id: string }[]).map((r) => r.conversation_id);
+  // A failed request must not make vaulted chats show up in the normal list.
+  if (error) return readSecretConversationIds(userId) ?? [];
+  const ids = ((data ?? []) as { conversation_id: string }[]).map((r) => r.conversation_id);
+  try {
+    localStorage.setItem(secretKey(userId), JSON.stringify(ids));
+  } catch {
+    // Storage blocked: the list then waits for the server each time.
+  }
+  return ids;
 }
 
 export async function addToSecretChats(userId: string, ids: string[]): Promise<void> {
