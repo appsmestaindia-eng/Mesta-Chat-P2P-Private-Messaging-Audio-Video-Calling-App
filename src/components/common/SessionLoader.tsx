@@ -1,10 +1,10 @@
 import { Loader2 } from 'lucide-react';
 import { isNativeApp } from '@/lib/platform';
 
-/** Shown while the session loads. The app shows no logo, so it never looks like a splash. */
+/** Shown while the session loads. In the Android app the logo screen covers it. */
 export function SessionLoader() {
   return (
-    <div className="grid min-h-screen place-items-center bg-background">
+    <div data-session-loader className="grid min-h-screen place-items-center bg-background">
       {!isNativeApp() && (
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
       )}

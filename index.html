@@ -170,14 +170,22 @@
             if (el.parentNode) el.parentNode.removeChild(el);
           }, 500);
         }
+        // In the Android app the logo makes way for the finished screen, never
+        // for an empty one.
+        function hideWhenReady() {
+          var root = document.getElementById('root');
+          var empty = !root || !root.firstChild || document.querySelector('[data-session-loader]');
+          if (window.MestaNative && empty) setTimeout(hideWhenReady, 50);
+          else hide();
+        }
         if (document.readyState === 'complete') {
-          setTimeout(hide, 350);
+          setTimeout(hideWhenReady, 350);
         } else {
           window.addEventListener('load', function () {
-            setTimeout(hide, 350);
+            setTimeout(hideWhenReady, 350);
           });
         }
-        setTimeout(hide, 4000);
+        setTimeout(hide, window.MestaNative ? 8000 : 4000);
       })();
     </script>
     <script type="module" src="/src/main.tsx"></script>

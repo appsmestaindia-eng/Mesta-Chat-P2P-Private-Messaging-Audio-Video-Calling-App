@@ -68,11 +68,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         // The logo stays up until the page has drawn the same logo, or for
-        // three seconds at most.
+        // five seconds at most.
         pageShown = false;
         long started = SystemClock.elapsedRealtime();
         SplashScreen.installSplashScreen(this).setKeepOnScreenCondition(
-            () -> !pageShown && SystemClock.elapsedRealtime() - started < 3000);
+            () -> !pageShown && SystemClock.elapsedRealtime() - started < 5000);
         captureLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             result -> {
@@ -213,7 +213,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     static void pageShown() {
-        pageShown = true;
+        MainActivity activity = instance;
+        if (activity == null || activity.getBridge() == null) return;
+        WebView webView = activity.getBridge().getWebView();
+        // Wait until what the page has drawn is really on the screen.
+        webView.post(() -> webView.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete(long requestId) {
+                pageShown = true;
+            }
+        }));
     }
 
     static boolean hasPage() {
