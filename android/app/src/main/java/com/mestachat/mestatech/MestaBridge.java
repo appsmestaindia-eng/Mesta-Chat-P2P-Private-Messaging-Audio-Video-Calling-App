@@ -77,12 +77,6 @@ public class MestaBridge {
         MainActivity.showBiometric();
     }
 
-    /** Status and navigation bar sizes in CSS pixels, as JSON. */
-    @JavascriptInterface
-    public String getInsets() {
-        return MainActivity.insetsJson();
-    }
-
     @JavascriptInterface
     public void setDarkTheme(boolean dark) {
         MainActivity.setDarkTheme(dark);

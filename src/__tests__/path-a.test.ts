@@ -9,7 +9,6 @@ vi.mock('@/db/supabase', () => ({ supabase: { auth: { getSession: () => getSessi
 import { deviceAuthSupported, verifyDeviceAuth } from '@/lib/deviceAuth';
 import { enqueue, listPending, removePending } from '@/lib/outbox';
 import { sendPending } from '@/lib/outboxSync';
-import { applyNativeInsets } from '@/lib/viewport';
 
 const item = (id: string, account: string) => ({
   id,
@@ -83,13 +82,5 @@ describe('Android bridge', () => {
   it('never unlocks when no fingerprint or face is enrolled', async () => {
     win.MestaNative = { biometricReady: () => false, startBiometric: vi.fn() };
     expect(await verifyDeviceAuth('me')).toBe(false);
-  });
-
-  it('reads bar sizes sent as JSON', () => {
-    win.MestaNative = { getInsets: () => '{"top":32,"bottom":24,"left":0,"right":0}' };
-    const root = document.createElement('div');
-    expect(applyNativeInsets(root)).toBe(true);
-    expect(root.style.getPropertyValue('--native-inset-top')).toBe('32px');
-    expect(root.style.getPropertyValue('--native-inset-bottom')).toBe('24px');
   });
 });

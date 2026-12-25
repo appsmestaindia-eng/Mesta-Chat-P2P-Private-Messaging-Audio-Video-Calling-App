@@ -44,7 +44,6 @@ public class MainActivity extends BridgeActivity {
     private static volatile String openChat = "";
     private static volatile boolean returnToBack;
     private static volatile boolean callActive;
-    private static volatile String insetsJson = "{}";
     private boolean choosingScreen;
     /** Screenshot holds from the page: secret chats and profile views. */
     public static class SecureBridge {
@@ -122,8 +121,9 @@ public class MainActivity extends BridgeActivity {
     }
 
     /**
-     * The page fills the whole screen on every Android version. It keeps its
-     * own content clear of the bars, and shrinks while the keyboard is open.
+     * One look on every Android version: the app's own colour fills the screen
+     * behind the bars, no page is covered by them, and the page shrinks while
+     * the keyboard is open.
      */
     private void drawEdgeToEdge() {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -140,20 +140,10 @@ public class MainActivity extends BridgeActivity {
             Insets bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-            view.setPadding(0, 0, 0, keyboard);
-            float density = getResources().getDisplayMetrics().density;
-            insetsJson = "{\"top\":" + Math.round(bars.top / density)
-                + ",\"bottom\":" + (keyboard > 0 ? 0 : Math.round(bars.bottom / density))
-                + ",\"left\":" + Math.round(bars.left / density)
-                + ",\"right\":" + Math.round(bars.right / density) + "}";
-            emit("mesta:native-ready-insets");
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(keyboard, bars.bottom));
             return WindowInsetsCompat.CONSUMED;
         });
         ViewCompat.requestApplyInsets(root);
-    }
-
-    static String insetsJson() {
-        return insetsJson;
     }
 
     /** Matches the bar icons and window colour to the theme chosen in the app. */
