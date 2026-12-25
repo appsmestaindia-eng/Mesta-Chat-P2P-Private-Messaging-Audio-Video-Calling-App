@@ -16,6 +16,8 @@ let pending: Promise<MediaStream> | null = null;
 let pendingFacing: CameraFacing | null = null;
 let held: MediaStream | null = null;
 let heldFacing: CameraFacing | null = null;
+/** Bumped on every release so a warm-up that lands late is stopped, not kept. */
+let generation = 0;
 
 let lastStartupMs: number | null = null;
 
@@ -51,10 +53,18 @@ async function request(facing: CameraFacing): Promise<MediaStream> {
 
 /** Begin acquiring a stream without waiting for it. Safe to call repeatedly. */
 export function warmUpCamera(facing: CameraFacing = 'environment'): void {
+  // A stream for the other lens is useless here; drop it and warm this one.
+  if (held && heldFacing !== facing) releaseCameraStream();
   if (held || pending) return;
+  const gen = generation;
   pendingFacing = facing;
   const attempt = request(facing)
     .then((stream) => {
+      // Released while we were waiting: stop it rather than leave the light on.
+      if (gen !== generation) {
+        stopTracks(stream);
+        throw new Error('camera warm-up cancelled');
+      }
       held = stream;
       heldFacing = facing;
       return stream;
@@ -71,6 +81,21 @@ export function warmUpCamera(facing: CameraFacing = 'environment'): void {
   pending = attempt;
 }
 
+/**
+ * Warm the camera only when access is already granted, so no prompt appears
+ * while the user is merely browsing. Makes the first tap instant.
+ */
+export function prewarmCamera(facing: CameraFacing = 'environment'): void {
+  const permissions = navigator.permissions;
+  if (!permissions?.query) return;
+  permissions
+    .query({ name: 'camera' as PermissionName })
+    .then((status) => {
+      if (status.state === 'granted') warmUpCamera(facing);
+    })
+    .catch(() => undefined);
+}
+
 /** Take ownership of a warmed stream, or acquire a fresh one. */
 export async function takeCameraStream(facing: CameraFacing): Promise<MediaStream> {
   if (held && heldFacing === facing) {
@@ -81,8 +106,11 @@ export async function takeCameraStream(facing: CameraFacing): Promise<MediaStrea
   }
 
   if (pending && pendingFacing === facing) {
+    const gen = generation;
     try {
       const stream = await pending;
+      // Released while we were waiting: its tracks are already stopped.
+      if (gen !== generation) throw new Error('camera warm-up cancelled');
       if (held === stream) {
         held = null;
         heldFacing = null;
@@ -98,9 +126,13 @@ export async function takeCameraStream(facing: CameraFacing): Promise<MediaStrea
 }
 
 export function releaseCameraStream(): void {
+  // Invalidate any warm-up still in flight so its stream is stopped on arrival.
+  generation += 1;
   stopTracks(held);
   held = null;
   heldFacing = null;
+  pending = null;
+  pendingFacing = null;
 }
 
 export function recordCameraStartup(ms: number): void {

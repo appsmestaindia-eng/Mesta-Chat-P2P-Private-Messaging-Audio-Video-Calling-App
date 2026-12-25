@@ -13,6 +13,7 @@ import {
   ZapOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { releaseCameraStream, takeCameraStream } from '@/lib/cameraStream';
 
 interface InAppCameraProps {
   open: boolean;
@@ -34,6 +35,8 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const galleryRef = useRef<HTMLInputElement | null>(null);
+  const audioTrackRef = useRef<MediaStreamTrack | null>(null);
+  const audioPendingRef = useRef<Promise<void> | null>(null);
 
   const [mode, setMode] = useState<Mode>('photo');
   const [facing, setFacing] = useState<'user' | 'environment'>('environment');
@@ -43,10 +46,47 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
   const [seconds, setSeconds] = useState(0);
   const [preview, setPreview] = useState<{ url: string; file: File } | null>(null);
 
+  // Read inside the async start path without making them dependencies, so a
+  // parent re-render or a mode change never tears the camera down.
+  const modeRef = useRef<Mode>('photo');
+  modeRef.current = mode;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const dropAudio = useCallback(() => {
+    const track = audioTrackRef.current;
+    audioTrackRef.current = null;
+    if (!track) return;
+    streamRef.current?.removeTrack(track);
+    track.stop();
+  }, []);
+
   const stopStream = useCallback(() => {
+    dropAudio();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     setReady(false);
+  }, [dropAudio]);
+
+  // The microphone is attached to the live stream instead of reopening the
+  // camera, so switching Photo <-> Video never restarts the sensor.
+  const ensureAudio = useCallback(async () => {
+    if (audioTrackRef.current) return;
+    if (audioPendingRef.current) return audioPendingRef.current;
+    const task = navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((audioStream) => {
+        const track = audioStream.getAudioTracks()[0] ?? null;
+        if (!track) return;
+        audioTrackRef.current = track;
+        streamRef.current?.addTrack(track);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        audioPendingRef.current = null;
+      });
+    audioPendingRef.current = task;
+    return task;
   }, []);
 
   // Start the stream whenever the camera opens or the lens changes.
@@ -55,22 +95,32 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
     let cancelled = false;
 
     const start = async () => {
+      const startedAt = performance.now();
       stopStream();
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: mode === 'video',
-        });
+        // A stream warmed on the camera tap is handed over here, so the preview
+        // usually has frames on its first paint.
+        const stream = await takeCameraStream(facing);
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
         streamRef.current = stream;
+        if (import.meta.env.DEV) {
+          console.info(
+            `[camera] chat stream ready in ${Math.round(performance.now() - startedAt)} ms`,
+          );
+        }
+        const existingAudio = audioTrackRef.current;
+        if (existingAudio) stream.addTrack(existingAudio);
+        else if (modeRef.current === 'video') void ensureAudio();
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => undefined);
+          void videoRef.current
+            .play()
+            .then(() => setReady(true))
+            .catch(() => undefined);
         }
-        setReady(true);
       } catch (err) {
         const name = (err as DOMException)?.name;
         if (name === 'NotAllowedError') {
@@ -80,7 +130,7 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
         } else {
           toast.error('Could not start the camera. Try the gallery instead.');
         }
-        onClose();
+        onCloseRef.current();
       }
     };
 
@@ -88,8 +138,16 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
     return () => {
       cancelled = true;
       stopStream();
+      releaseCameraStream();
     };
-  }, [open, facing, mode, preview, stopStream, onClose]);
+  }, [open, facing, preview, stopStream, ensureAudio]);
+
+  // Photo <-> Video only adds or drops the microphone; the camera keeps running.
+  useEffect(() => {
+    if (!open || preview) return;
+    if (mode === 'video') void ensureAudio();
+    else dropAudio();
+  }, [mode, open, preview, ensureAudio, dropAudio]);
 
   // Torch is best-effort: many Android WebViews expose it, some do not.
   useEffect(() => {
@@ -119,6 +177,7 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
   const handleClose = () => {
     reset();
     stopStream();
+    releaseCameraStream();
     onClose();
   };
 
@@ -142,7 +201,10 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
     setPreview({ url: URL.createObjectURL(blob), file });
   };
 
-  const startRecording = () => {
+  const startRecording = async () => {
+    // The microphone is attached lazily; make sure it is on the stream before
+    // the recorder is built, or the video would be silent.
+    await ensureAudio();
     const stream = streamRef.current;
     if (!stream) return;
     chunksRef.current = [];
@@ -192,7 +254,7 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
     } else if (recording) {
       stopRecording();
     } else {
-      startRecording();
+      void startRecording();
     }
   };
 
@@ -277,7 +339,9 @@ export function InAppCamera({ open, onClose, onCapture }: InAppCameraProps) {
               ref={videoRef}
               playsInline
               muted
+              autoPlay
               className="h-full w-full object-cover"
+              onCanPlay={() => setReady(true)}
             />
             {!ready && (
               <div className="absolute inset-0 flex items-center justify-center">

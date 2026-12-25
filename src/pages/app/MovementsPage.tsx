@@ -1226,6 +1226,7 @@ export default function MovementsPage() {
             <Button
               type="button"
               className="h-12 gap-1.5 px-4"
+              onPointerDown={() => warmUpCamera('environment')}
               onClick={openComposer}
               aria-label="New movement"
             >
