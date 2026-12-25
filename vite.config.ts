@@ -15,6 +15,8 @@ export default defineConfig({
     }),
   ],
   build: {
+    // Phones that never updated their Android WebView still have to read this.
+    target: "chrome80",
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, "index.html"),

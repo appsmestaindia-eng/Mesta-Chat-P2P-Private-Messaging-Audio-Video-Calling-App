@@ -21,14 +21,14 @@ const texts=`[...document.querySelectorAll('[data-message-id]')].map(e=>e.innerT
 const tapText=(...want)=>{adb('shell uiautomator dump /sdcard/u.xml');const x=adb('exec-out cat /sdcard/u.xml');for(const w of want)for(const m of x.matchAll(/<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g))if(m[1].toLowerCase()===w||m[2].toLowerCase()===w){adb(`shell input tap ${(+m[3]+ +m[5])>>1} ${(+m[4]+ +m[6])>>1}`);return w}return null};
 
 // B, in a desktop browser
-const br=await chromium.launch();const B=await br.newPage();await B.goto('http://localhost:4173/login');await B.evaluate(login(b));await B.goto('http://localhost:4173/app/chats/'+main);
+const br=await chromium.launch();const B=await br.newPage();const bad=[];B.on('console',m=>{if(m.type()==='error')bad.push(m.text().slice(0,200))});B.on('response',r=>{if(r.status()>=400&&!r.url().includes('/functions/'))bad.push(r.status()+' '+r.url().slice(0,120))});await B.goto('http://localhost:4173/login');await B.evaluate(login(b));await B.goto('http://localhost:4173/app/chats/'+main);
 const bSend=async(t)=>{await B.locator('textarea[placeholder^="Write"]').fill(t);await B.keyboard.press('Enter')};
 adb(`install -r -g ${process.env.APK}`);adb('reverse tcp:54321 tcp:54321');
 // 1 splash
 adb('shell am force-stop '+P);adb(`shell am start -n ${P}/.MainActivity`,{});for(let i=0;i<5;i++){shot('splash'+i);await sleep(150)}
 await attach();await sleep(2500);tapText('not now');await sleep(1000);
 await js(login(a));await js(`location.href='/app'`);await sleep(6000);await attach();say('watch',await js(WATCH));
-await B.waitForSelector('textarea[placeholder^="Write"]',{timeout:30000});for(let i=1;i<=45;i++){await bSend('message '+i);await sleep(60)}await sleep(5000);
+try{await B.waitForSelector('textarea[placeholder^="Write"]',{timeout:30000})}catch(e){say('B stuck',B.url(),(await B.evaluate('document.body.innerText')).slice(0,400).replace(/\n/g,' / '),'net',bad.slice(0,8).join(' ; '));say('A at',await js('location.pathname+" "+document.body.innerText.slice(0,300)'));shot('astuck');throw e}for(let i=1;i<=45;i++){await bSend('message '+i);await sleep(60)}await sleep(5000);
 ok('6 list: chat with the newest message is first',(await js(first))===main);
 await B.goto('http://localhost:4173/app/chats/'+group);await B.waitForSelector('textarea[placeholder^="Write"]');await bSend('trip on sunday?');
 const moved=await until(async()=>(await js(first))===group);ok('6 list: another chat jumps to the top when it gets a message',moved>=0,moved+' ms');shot('list');
