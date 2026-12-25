@@ -47,8 +47,11 @@ const PROFILE_KEY = 'mesta:offline-profile';
 /** The signed-in user as supabase-js saved it, for starting with no network. */
 function storedUser(): User | null {
   try {
-    const key = Object.keys(localStorage).find((k) => /^sb-.+-auth-token$/.test(k));
-    const saved = key ? (JSON.parse(localStorage.getItem(key) ?? 'null') as { user?: User } | null) : null;
+    // This server's sign-in only: a phone or browser can still hold an old one.
+    const project = new URL(import.meta.env.VITE_SUPABASE_URL as string).hostname.split('.')[0];
+    const saved = JSON.parse(localStorage.getItem(`sb-${project}-auth-token`) ?? 'null') as
+      | { user?: User }
+      | null;
     return saved?.user ?? null;
   } catch {
     return null;

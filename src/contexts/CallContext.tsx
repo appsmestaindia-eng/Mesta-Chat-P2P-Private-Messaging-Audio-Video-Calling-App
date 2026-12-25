@@ -19,6 +19,8 @@ import { exitPipIfActive } from '@/lib/callPip';
 import { computeCallSafetyCode } from '@/lib/callSafety';
 import { canShareScreen } from '@/lib/capabilities';
 import { notifyCategory } from '@/lib/push';
+import { reportCall } from '@/lib/callActivity';
+import { finishOnServer } from '@/lib/finishCall';
 import { ensureRealtimeAuth } from '@/lib/realtimeAuth';
 import { playCallEvent, playIncomingCall, playRingback, stopSounds } from '@/lib/sounds';
 import { keepScreenAwake, releaseScreenAwake } from '@/lib/wakeLock';
@@ -490,7 +492,10 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const declineCallInternal = async () => {
     const active = callRef.current;
-    if (active) await updateCall(active.id, { status: 'declined', ended_at: new Date().toISOString() });
+    if (active) {
+      const endedAt = new Date().toISOString();
+      void finishOnServer(() => updateCall(active.id, { status: 'declined', ended_at: endedAt }));
+    }
     callRef.current = null;
     setCall(null);
     setPhaseSafe('idle');
@@ -503,6 +508,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const endCall = useCallback(async () => {
     const active = callRef.current;
+    // The shared screen stops with the tap, whatever the network does.
+    const screen = screenTrackRef.current;
+    screenTrackRef.current = null;
+    screen?.stop();
+    setSharing(false);
     if (active && user) {
       sendSignal({ kind: 'leave', from: user.id });
       void channelRef.current?.send({
@@ -510,7 +520,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         event: 'ended',
         payload: { callId: active.id },
       });
-      await endCallRpc(active.id);
+      void finishOnServer(() => endCallRpc(active.id));
     }
     callRef.current = null;
     setCall(null);
@@ -713,6 +723,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const display = await navigator.mediaDevices.getDisplayMedia(SCREEN_SHARE_CONSTRAINTS);
       const track = display.getVideoTracks()[0];
       if (!track) return;
+      // The call can end while the system is still asking what to share.
+      if (phaseRef.current !== 'active' && phaseRef.current !== 'connecting') {
+        display.getTracks().forEach((item) => item.stop());
+        return;
+      }
       screenTrackRef.current = track;
       track.onended = () => {
         void stopScreenShare();
@@ -734,6 +749,35 @@ export function CallProvider({ children }: { children: ReactNode }) {
       setError(err instanceof Error ? err.message : 'Screen sharing was cancelled.');
     }
   }, [renegotiate, stopScreenShare]);
+
+  useEffect(() => {
+    reportCall('direct', phase === 'active' || phase === 'connecting' || phase === 'outgoing');
+    return () => reportCall('direct', false);
+  }, [phase]);
+
+  // The end of the call normally arrives live. While the screen is shared, ask
+  // for it as well: a missed event must not leave the screen on show.
+  useEffect(() => {
+    const id = call?.id;
+    if (!sharing || !id) return;
+    const timer = window.setInterval(() => {
+      void supabase
+        .from('calls')
+        .select('status')
+        .eq('id', id)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (!data || data.status === 'active' || data.status === 'ringing') return;
+          if (callRef.current?.id !== id) return;
+          callRef.current = null;
+          setCall(null);
+          setPhaseSafe('ended');
+          void cleanup();
+          window.setTimeout(() => setPhaseSafe('idle'), 900);
+        });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [sharing, call?.id, cleanup]);
 
   // Ringtone for the receiver, ringback for the caller. Both stop the moment
   // the call is answered, declined, cancelled or disconnected.

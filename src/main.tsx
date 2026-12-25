@@ -1,4 +1,5 @@
 import { installAndroidApp } from '@/lib/androidApp';
+import { installOutgoingShare } from '@/lib/androidOutgoingShare';
 import { installShareReceiver } from '@/lib/androidShare';
 import { createRoot } from "react-dom/client";
 import { installViewportSync } from "@/lib/viewport";
@@ -18,4 +19,5 @@ createRoot(document.getElementById("root")!).render(
 );
 
 installAndroidApp();
+installOutgoingShare();
 installShareReceiver();

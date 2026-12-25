@@ -2,7 +2,7 @@
  * Supabase, storage and any cross-origin request always go straight to the network
  * so encrypted payloads are never written into a cache. */
 
-const CACHE = 'mesta-shell-v22';
+const CACHE = 'mesta-shell-v23';
 const SHELL = [
   '/',
   '/index.html',

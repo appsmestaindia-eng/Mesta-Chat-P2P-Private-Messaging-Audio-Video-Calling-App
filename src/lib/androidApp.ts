@@ -17,6 +17,9 @@ interface AndroidBridge {
   takeShare?: () => string | null;
   readShare?: (index: number, offset: number) => string;
   clearShare?: () => void;
+  beginShareFile?: (name: string, mime: string) => boolean;
+  appendShareFile?: (base64: string) => boolean;
+  openShareSheet?: (title: string, text: string) => boolean;
   pushStatus?: () => string;
   setPushUser?: (userId: string) => void;
   setDarkTheme?: (dark: boolean) => void;

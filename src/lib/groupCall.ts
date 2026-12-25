@@ -703,7 +703,8 @@ export class GroupCallEngine {
       return false;
     }
     const track = display.getVideoTracks()[0];
-    if (!track) {
+    // The call can end while the system is still asking what to share.
+    if (!track || this.stopped) {
       display.getTracks().forEach((item) => item.stop());
       return false;
     }

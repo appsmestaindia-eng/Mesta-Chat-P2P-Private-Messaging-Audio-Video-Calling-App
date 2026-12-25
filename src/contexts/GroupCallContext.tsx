@@ -1,3 +1,4 @@
+import { reportCall } from '@/lib/callActivity';
 import { keepScreenAwake, releaseScreenAwake } from '@/lib/wakeLock';
 import {
   createContext,
@@ -130,6 +131,7 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
     setParticipants([]);
     setAudioMuted(false);
     setVideoMuted(false);
+    setScreenSharing(false);
   }, []);
 
   const reset = useCallback(() => {
@@ -289,6 +291,8 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
   const endForAll = useCallback(async () => {
     const active = callRef.current;
     const engine = engineRef.current;
+    // Sharing stops with the tap, also when the server cannot be reached.
+    if (engine?.isScreenSharing) setScreenSharing(await engine.toggleScreenShare());
     if (active) {
       try {
         await endGroupCallForAll(active.id);
@@ -432,6 +436,31 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
       void supabase.removeChannel(channel);
     };
   }, [call, teardown]);
+
+  useEffect(() => {
+    reportCall('group', phase === 'active' || phase === 'connecting');
+    return () => reportCall('group', false);
+  }, [phase]);
+
+  // Same safety net as in one-to-one calls, only while the screen is shared.
+  useEffect(() => {
+    const id = call?.id;
+    if (!screenSharing || !id || phase !== 'active') return;
+    const timer = window.setInterval(() => {
+      void supabase
+        .from('group_calls')
+        .select('status')
+        .eq('id', id)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (data?.status !== 'ended' || phaseRef.current !== 'active') return;
+          setEndedReason('Conversation Ended');
+          setPhaseSafe('ended');
+          void teardown();
+        });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [screenSharing, call?.id, phase, teardown]);
 
   const isHost = Boolean(call && user && call.created_by === user.id);
 

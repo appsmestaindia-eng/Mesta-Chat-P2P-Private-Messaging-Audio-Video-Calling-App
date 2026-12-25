@@ -6,6 +6,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -14,6 +15,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.util.ArrayList;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -54,10 +56,11 @@ final class IncomingShare {
                 File target = new File(dir, String.valueOf(files.length()));
                 try {
                     if (!copy(context, uri, target)) continue;
-                    String type = context.getContentResolver().getType(uri);
+                    String name = name(context, uri);
+                    String type = type(context, uri, name, fallbackType);
                     files.put(new JSONObject()
-                        .put("name", name(context, uri))
-                        .put("type", type != null ? type : fallbackType)
+                        .put("name", name)
+                        .put("type", type)
                         .put("size", target.length()));
                 } catch (IOException | JSONException | SecurityException ignored) {
                     target.delete();
@@ -118,6 +121,17 @@ final class IncomingShare {
             }
             return true;
         }
+    }
+
+    /** Some apps only say "image/*"; then the file name knows more. */
+    private static String type(Context context, Uri uri, String name, String fallback) {
+        String type = context.getContentResolver().getType(uri);
+        if (type != null && !type.contains("*") && !type.equals("application/octet-stream")) return type;
+        int dot = name.lastIndexOf('.');
+        String known = dot < 0 ? null : MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        if (known != null) return known;
+        return type != null ? type : fallback == null ? "" : fallback;
     }
 
     private static String name(Context context, Uri uri) {

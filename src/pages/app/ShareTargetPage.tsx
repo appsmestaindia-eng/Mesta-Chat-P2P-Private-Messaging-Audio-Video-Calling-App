@@ -16,6 +16,7 @@ import {
   safeDisplayName,
   validateSharedFile,
 } from '@/lib/shareTarget';
+import { readConversationList } from '@/lib/conversationListCache';
 import { cn } from '@/lib/utils';
 import { fetchConversationSummaries, sendMessage } from '@/services/api';
 import { avatarUrl } from '@/services/storage';
@@ -32,8 +33,11 @@ function initials(value: string): string {
 }
 
 /** The message_type enum has no audio member, so shared audio travels as a document. */
+/** HEIC photos cannot be drawn by Android's web view or most browsers. */
+const canPreview = (file: File) => file.type.startsWith('image/') && file.type !== 'image/heic';
+
 function typeFor(file: File): MessageType {
-  if (file.type.startsWith('image/')) return 'image';
+  if (canPreview(file)) return 'image';
   if (file.type.startsWith('video/')) return 'video';
   return 'document';
 }
@@ -53,6 +57,8 @@ export default function ShareTargetPage() {
 
   const [files, setFiles] = useState<File[]>([]);
   const [text, setText] = useState('');
+  // Another app sent text together with files: show it before it is sent.
+  const [noteWithFiles, setNoteWithFiles] = useState(false);
   const [rejected, setRejected] = useState<string[]>([]);
   const [loading, setLoading] = useState(Boolean(shareId));
   const [contacts, setContacts] = useState<ConversationSummary[]>([]);
@@ -93,13 +99,15 @@ export default function ShareTargetPage() {
         const problems: string[] = [];
         for (const file of incoming) {
           const result = await validateSharedFile(file);
-          if (result.ok) accepted.push(file);
+          if (result.ok) accepted.push(new File([file], file.name, { type: result.mime ?? file.type }));
           else problems.push(`${safeDisplayName(file.name)} — ${result.reason ?? 'rejected'}`);
         }
         if (cancelled || !mountedRef.current) return;
         setFiles(accepted);
         setRejected(problems);
-        setText([payload.fields.title, payload.fields.text, payload.fields.url].filter(Boolean).join('\n'));
+        setNoteWithFiles(accepted.length > 0 && Boolean(payload.fields.text || payload.fields.url));
+        // With files, the title is usually just the file name again.
+        setText([accepted.length ? '' : payload.fields.title, payload.fields.text, payload.fields.url].filter(Boolean).join('\n'));
       } catch {
         if (mountedRef.current) setRejected(['The shared content could not be read.']);
       } finally {
@@ -116,6 +124,9 @@ export default function ShareTargetPage() {
   }, []);
 
   const loadContacts = useCallback(async () => {
+    // The chats saved on this phone are there at once, also with a bad connection.
+    const saved = user?.id ? await readConversationList(user.id) : null;
+    if (saved && mountedRef.current) setContacts((prev) => (prev.length ? prev : saved.filter((row) => row.type === 'direct' || row.type === 'group')));
     try {
       const rows = await fetchConversationSummaries();
       if (!mountedRef.current) return;
@@ -123,11 +134,11 @@ export default function ShareTargetPage() {
       setContacts(rows.filter((row) => row.type === 'direct' || row.type === 'group'));
       setContactsError(null);
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && !saved) {
         setContactsError(err instanceof Error ? err.message : 'Contacts could not be loaded.');
       }
     }
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     void loadContacts();
@@ -137,7 +148,7 @@ export default function ShareTargetPage() {
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const file of files) {
-      if (file.type.startsWith('image/')) next[file.name] = URL.createObjectURL(file);
+      if (canPreview(file)) next[file.name] = URL.createObjectURL(file);
     }
     setThumbs(next);
     return () => {
@@ -166,7 +177,7 @@ export default function ShareTargetPage() {
     const problems: string[] = [];
     for (const file of Array.from(picked)) {
       const result = await validateSharedFile(file);
-      if (result.ok) accepted.push(file);
+      if (result.ok) accepted.push(new File([file], file.name, { type: result.mime ?? file.type }));
       else problems.push(`${safeDisplayName(file.name)} — ${result.reason ?? 'rejected'}`);
     }
     setFiles((prev) => [...prev, ...accepted]);
@@ -194,9 +205,10 @@ export default function ShareTargetPage() {
           setProgress({ done, total });
           continue;
         }
-        for (const file of files) {
+        for (const [index, file] of files.entries()) {
           const { path, meta } = await uploadEncryptedMedia(conversationId, user.id, file);
-          const { ciphertext, iv } = await encryptMessage(conversationId, '');
+          // Text shared together with files goes along as the first caption.
+          const { ciphertext, iv } = await encryptMessage(conversationId, index === 0 ? text.trim() : '');
           await sendMessage({
             conversation_id: conversationId,
             ciphertext,
@@ -252,7 +264,7 @@ export default function ShareTargetPage() {
               </span>
             </div>
 
-            {files.length === 0 && (
+            {files.length === 0 && !text && (
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                 No files arrived with this share. Android Chrome does not pass files to installed web
                 apps yet, so attach them here instead.
@@ -321,7 +333,7 @@ export default function ShareTargetPage() {
               Up to 25 MB per file. Executable and script files are refused.
             </p>
 
-            {files.length === 0 && (
+            {(files.length === 0 || noteWithFiles) && (
               <div className="mt-4">
                 <label htmlFor="share-note" className="text-sm font-medium">
                   Message

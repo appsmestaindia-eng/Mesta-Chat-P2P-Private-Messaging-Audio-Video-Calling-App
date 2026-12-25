@@ -25,6 +25,7 @@ import android.util.Rational;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -186,6 +187,11 @@ public class MainActivity extends BridgeActivity {
         });
     }
 
+    static boolean openShareSheet(String title, String text) {
+        MainActivity activity = instance;
+        return activity != null && OutgoingShare.open(activity, title, text);
+    }
+
     static void showBiometric() {
         MainActivity activity = instance;
         if (activity == null) return;
@@ -241,8 +247,6 @@ public class MainActivity extends BridgeActivity {
         callActive = active;
         MainActivity activity = instance;
         if (activity == null) return;
-        // Nothing may keep recording the screen once the call is over.
-        if (!active) activity.stopService(new Intent(activity, ScreenCaptureService.class));
         activity.runOnUiThread(() -> {
             activity.updateAutoPip();
             // The call ended in the small window: close it instead of showing chats in it.
@@ -377,6 +381,18 @@ public class MainActivity extends BridgeActivity {
 
     static void emit(String event) {
         evaluate("window.dispatchEvent(new CustomEvent('" + event + "'))");
+    }
+
+    /** Asks the page whether it still uses the shared screen. */
+    static void usesSharedScreen(ValueCallback<Boolean> answer) {
+        MainActivity activity = instance;
+        if (activity == null || activity.getBridge() == null) {
+            answer.onReceiveValue(false);
+            return;
+        }
+        WebView webView = activity.getBridge().getWebView();
+        webView.post(() -> webView.evaluateJavascript("typeof window.__mestaFrame === 'function'",
+            value -> answer.onReceiveValue("true".equals(value))));
     }
 
     static void requestScreenCapture() {

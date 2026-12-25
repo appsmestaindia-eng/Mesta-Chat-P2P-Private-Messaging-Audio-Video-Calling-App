@@ -56,6 +56,16 @@ export async function shareItems(items: ShareItem[], text?: string): Promise<boo
 
   if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
     try {
+      // A decrypted photo has an address only this app can open, so the photo
+      // itself is handed over.
+      if (list.length === 1 && list[0].url.startsWith('blob:')) {
+        const [{ url, name, mime }] = list;
+        const blob = await (await fetch(url)).blob();
+        const files = [new File([blob], name || 'photo.jpg', { type: mime || blob.type })];
+        if (!navigator.canShare?.({ files })) return false;
+        await navigator.share({ files, ...(text ? { text } : {}) });
+        return true;
+      }
       await navigator.share({
         ...(text ? { text } : {}),
         ...(list.length === 1 ? { url: list[0].url } : {}),

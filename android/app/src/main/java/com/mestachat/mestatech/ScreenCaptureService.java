@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -40,6 +41,10 @@ public class ScreenCaptureService extends Service {
     private ImageReader reader;
     private HandlerThread thread;
     private long lastFrame;
+    private static final long CHECK_MS = 3_000;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable check = this::checkPage;
+    private int unused;
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -99,7 +104,26 @@ public class ScreenCaptureService extends Service {
         display = projection.createVirtualDisplay("mesta-screen", width, height, metrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
         MainActivity.emit("mesta:screen-started");
+        main.postDelayed(check, CHECK_MS);
         return START_NOT_STICKY;
+    }
+
+    /**
+     * The call normally stops this service. If its page was reloaded, crashed or
+     * went away without doing so, sharing ends here within seconds.
+     */
+    private void checkPage() {
+        MainActivity.usesSharedScreen(used -> {
+            unused = used ? 0 : unused + 1;
+            if (unused >= 2) stopSelf();
+            else main.postDelayed(check, CHECK_MS);
+        });
+    }
+
+    /** The app was swiped away from the recent apps. */
+    @Override
+    public void onTaskRemoved(Intent intent) {
+        stopSelf();
     }
 
     private void onFrame(ImageReader source) {
@@ -127,6 +151,7 @@ public class ScreenCaptureService extends Service {
 
     @Override
     public void onDestroy() {
+        main.removeCallbacksAndMessages(null);
         if (display != null) display.release();
         if (reader != null) reader.close();
         if (projection != null) projection.stop();

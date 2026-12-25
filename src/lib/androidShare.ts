@@ -13,6 +13,16 @@ async function receive(): Promise<void> {
   if (!raw) return;
   const share = JSON.parse(raw) as NativeShare;
 
+  // Two files can carry the same name; the share screen tells them apart by it.
+  const names = new Set<string>();
+  const unique = (name: string) => {
+    const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+    let result = name;
+    for (let n = 2; names.has(result); n += 1) result = `${name.slice(0, dot)} (${n})${name.slice(dot)}`;
+    names.add(result);
+    return result;
+  };
+
   const files: SharedFileRecord[] = share.files.map((file, index) => {
     const parts: Uint8Array<ArrayBuffer>[] = [];
     let offset = 0;
@@ -25,7 +35,7 @@ async function receive(): Promise<void> {
       offset += bytes.length;
     }
     const type = file.type ?? 'application/octet-stream';
-    return { name: file.name, type, size: offset, blob: new Blob(parts, { type }) };
+    return { name: unique(file.name), type, size: offset, blob: new Blob(parts, { type }) };
   });
   native?.clearShare?.();
 

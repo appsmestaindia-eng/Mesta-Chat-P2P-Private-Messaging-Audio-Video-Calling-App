@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Copy, Link2, Loader2, Plus, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Link2, Loader2, Plus, Share2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import QRCodeDataUrl from '@/components/ui/qrcodedataurl';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,7 @@ import {
   revokeGroupInvite,
   type GroupInvite,
 } from '@/services/api';
+import { shareItems } from '@/lib/shareItems';
 import { cn } from '@/lib/utils';
 
 const EXPIRY_OPTIONS = [
@@ -72,6 +73,12 @@ export default function GroupInvitePage() {
     } catch {
       toast.error('Copying is blocked in this browser.');
     }
+  };
+
+  const share = async (token: string) => {
+    const url = linkFor(token);
+    if (await shareItems([{ url }], `Join our group on Mesta Chat: ${url}`)) return;
+    await copy(token);
   };
 
   const generate = async () => {
@@ -213,6 +220,16 @@ export default function GroupInvitePage() {
                           <Copy className="h-4 w-4" />
                         )}
                       </Button>
+                      {!dead && (
+                        <Button
+                          variant="ghost"
+                          onClick={() => void share(invite.token)}
+                          className="h-9 w-9 rounded-full p-0"
+                          aria-label="Share invite link"
+                        >
+                          <Share2 className="h-4 w-4" />
+                        </Button>
+                      )}
                       {!dead && (
                         <Button
                           variant="ghost"

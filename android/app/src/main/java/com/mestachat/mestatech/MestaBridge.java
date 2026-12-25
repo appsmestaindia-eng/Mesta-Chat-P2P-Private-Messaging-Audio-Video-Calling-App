@@ -106,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.0.4";
+        return "1.0.5";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
@@ -194,8 +194,27 @@ public class MestaBridge {
     }
 
     @JavascriptInterface
+    public boolean beginShareFile(String name, String mime) {
+        return OutgoingShare.begin(context, name, mime);
+    }
+
+    @JavascriptInterface
+    public boolean appendShareFile(String base64) {
+        return OutgoingShare.append(base64);
+    }
+
+    /** Opens Android's share sheet with this text and the file sent before it, if any. */
+    @JavascriptInterface
+    public boolean openShareSheet(String title, String text) {
+        return MainActivity.openShareSheet(title, text);
+    }
+
+    @JavascriptInterface
     public void setCallActive(boolean active) {
         MainActivity.setCallActive(active);
+        // Nothing may keep recording the screen once the call is over, even if
+        // the app's window is already gone.
+        if (!active) context.stopService(new Intent(context, ScreenCaptureService.class));
     }
 
     /** For the diagnostics screen: why a push might not be showing. */

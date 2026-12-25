@@ -117,19 +117,18 @@ const BLOCKED_EXT = new Set([
   'php', 'asp', 'aspx', 'jsp', 'cgi', 'htaccess',
 ]);
 
-const ALLOWED_MIME = new Set([
-  'image/jpeg', 'image/png', 'image/webp', 'image/gif',
-  'video/mp4', 'video/webm', 'video/quicktime',
-  'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/webm', 'audio/aac', 'audio/x-m4a',
-  'application/pdf', 'text/plain', 'text/csv',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-excel',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'application/vnd.ms-powerpoint',
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  'application/zip',
+const ACTIVE_CONTENT = new Set([
+  'text/html', 'application/xhtml+xml', 'image/svg+xml',
+  'text/javascript', 'application/javascript',
+  'application/vnd.android.package-archive',
 ]);
+
+/** Windows, Linux and Android programs, whatever their name says. */
+async function isProgram(file: Blob): Promise<boolean> {
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  const text = String.fromCharCode(...head);
+  return text.startsWith('MZ') || text === '\u007fELF' || text === 'dex\n' || text.startsWith('#!');
+}
 
 export function extensionOf(name: string): string {
   const idx = name.lastIndexOf('.');
@@ -142,7 +141,7 @@ export function safeDisplayName(name: string): string {
   return base.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 180) || 'file';
 }
 
-type Sniffed = 'jpeg' | 'png' | 'webp' | 'gif' | 'pdf' | 'zip' | 'mp4' | 'ogg' | 'mp3' | 'wav' | null;
+type Sniffed = 'jpeg' | 'png' | 'webp' | 'gif' | 'heic' | 'pdf' | 'zip' | 'mp4' | 'ogg' | 'mp3' | 'wav' | null;
 
 /**
  * Read the leading bytes and identify the container. A declared MIME type is a claim
@@ -157,13 +156,18 @@ export async function sniffFile(file: Blob): Promise<Sniffed> {
   if (at(0) === 0x47 && at(1) === 0x49 && at(2) === 0x46) return 'gif';
   if (at(0) === 0x25 && at(1) === 0x50 && at(2) === 0x44 && at(3) === 0x46) return 'pdf';
   if (at(0) === 0x50 && at(1) === 0x4b && (at(2) === 0x03 || at(2) === 0x05 || at(2) === 0x07)) return 'zip';
-  if (at(4) === 0x66 && at(5) === 0x74 && at(6) === 0x79 && at(7) === 0x70) return 'mp4';
+  if (at(4) === 0x66 && at(5) === 0x74 && at(6) === 0x79 && at(7) === 0x70) {
+    // Phone photos (HEIC, AVIF) use the same container as MP4; the brand differs.
+    const brand = String.fromCharCode(...[8, 9, 10, 11].map((i) => at(i) ?? 0));
+    return /^(hei|hev|mif1|msf1|avif)/.test(brand) ? 'heic' : 'mp4';
+  }
   if (at(0) === 0x4f && at(1) === 0x67 && at(2) === 0x67 && at(3) === 0x53) return 'ogg';
-  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46) return 'wav';
+  // RIFF holds both formats; bytes 8-11 say which one.
+  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46) {
+    return at(8) === 0x57 && at(9) === 0x45 ? 'webp' : at(8) === 0x57 && at(9) === 0x41 ? 'wav' : null;
+  }
   if (at(0) === 0x49 && at(1) === 0x44 && at(2) === 0x33) return 'mp3';
   if (at(0) === 0xff && (at(1) === 0xfb || at(1) === 0xf3 || at(1) === 0xf2)) return 'mp3';
-  // RIFF/WEBP
-  if (at(0) === 0x52 && at(1) === 0x49 && at(2) === 0x46 && at(3) === 0x46 && at(8) === 0x57) return 'webp';
   return null;
 }
 
@@ -171,6 +175,7 @@ const SNIFF_TO_MIME: Record<Exclude<Sniffed, null>, string[]> = {
   jpeg: ['image/jpeg'],
   png: ['image/png'],
   webp: ['image/webp'],
+  heic: ['image/heic'],
   gif: ['image/gif'],
   pdf: ['application/pdf'],
   zip: [
@@ -208,25 +213,23 @@ export async function validateSharedFile(file: File): Promise<ValidationResult> 
     return { ok: false, reason: 'Files must be smaller than 25 MB.' };
   }
 
-  const declared = (file.type || '').toLowerCase();
-  const sniffed = await sniffFile(file);
-
-  if (sniffed) {
-    const expected = SNIFF_TO_MIME[sniffed];
-    if (declared && !expected.includes(declared)) {
-      return {
-        ok: false,
-        reason: `The file claims to be ${declared} but its contents are ${expected[0]}.`,
-      };
-    }
-    return { ok: true, mime: declared || expected[0] };
+  // "audio/ogg; codecs=opus" is audio/ogg. "image/*" names no format at all.
+  const named = (file.type || '').toLowerCase().split(';')[0].trim();
+  const declared = named.includes('*') || named === 'application/octet-stream' ? '' : named;
+  if (ACTIVE_CONTENT.has(declared) || (await isProgram(file))) {
+    return { ok: false, reason: 'Programs and scripts cannot be shared into MestaChat.' };
   }
 
-  // No signature match: fall back to the declared type, but only if it is one we accept.
-  if (declared && ALLOWED_MIME.has(declared)) return { ok: true, mime: declared };
+  // Apps often name a type loosely, so the contents decide.
+  const sniffed = await sniffFile(file);
+  if (sniffed) {
+    const expected = SNIFF_TO_MIME[sniffed];
+    const sameFamily = declared !== '' && (sniffed === 'zip' || declared.split('/')[0] === expected[0].split('/')[0] || expected.includes(declared));
+    return { ok: true, mime: sameFamily && !declared.startsWith('image/') ? declared : expected[0] };
+  }
   if (declared.startsWith('text/')) return { ok: true, mime: 'text/plain' };
-
-  return { ok: false, reason: 'This file type is not supported.' };
+  // Anything else travels as a document, like a file attached inside a chat.
+  return { ok: true, mime: declared || 'application/octet-stream' };
 }
 
 export function formatBytes(bytes: number): string {

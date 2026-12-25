@@ -1020,7 +1020,8 @@ export async function updateCall(
   id: string,
   patch: { status?: 'ringing' | 'active' | 'ended' | 'missed' | 'declined'; ended_at?: string },
 ): Promise<void> {
-  await db.from('calls').update(patch).eq('id', id);
+  const { error } = await db.from('calls').update(patch).eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 export async function joinCall(callId: string): Promise<void> {
