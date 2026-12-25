@@ -84,3 +84,9 @@ jobs:
           
           if-no-files-found: error
           path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Verify output names and signatures
+        run: |
+          ls -l android/app/build/outputs/apk/release/ android/app/build/outputs/bundle/release/
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify --verbose --print-certs android/app/build/outputs/apk/release/*.apk | grep -E "Verifies|Verified using|SHA-256"
+          jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab | head -3
