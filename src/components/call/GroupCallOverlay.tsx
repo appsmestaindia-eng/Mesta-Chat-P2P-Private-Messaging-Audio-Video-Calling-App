@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CallStage } from '@/components/call/CallStage';
 import { FloatingCall } from '@/components/call/FloatingCall';
+import { GroupDesktopStage } from '@/components/call/GroupDesktopStage';
 import { GroupVideoGrid, type GridParticipant } from '@/components/call/GroupVideoGrid';
 import { SpeakerRing, SpeakingBars } from '@/components/call/SpeakerRing';
 import type { StageVideoItem } from '@/components/call/StageVideoSurface';
@@ -12,6 +13,7 @@ import { supabase } from '@/db/supabase';
 import { callRoomPath, shouldAutoFloat, useIsOnCallScreen } from '@/hooks/useCallScreenPresence';
 import { attachRemoteStream, detachRemoteStream, setRemoteMuted } from '@/lib/callAudio';
 import { gridColumns, layoutMode, shouldScroll } from '@/lib/callLayout';
+import { DESKTOP_MIN_WIDTH } from '@/lib/callStage';
 import type { GroupParticipant } from '@/lib/groupCall';
 import { pingMember } from '@/lib/push';
 import { cn } from '@/lib/utils';
@@ -457,6 +459,9 @@ export default function GroupCallOverlay() {
   const ordered = stage ? [stage, ...strip] : participants;
   const mode = layoutMode(count);
   const columns = gridColumns(count, viewportWidth);
+  // Desktop gets the featured-stage layout. Tablet and mobile keep the grid
+  // exactly as it is, which is why this is a width check and not a CSS class.
+  const isDesktop = viewportWidth >= DESKTOP_MIN_WIDTH;
   // Inline template rather than a built class name: Tailwind cannot see
   // `grid-cols-${n}` and would purge it.
   const gridStyle: React.CSSProperties = {
@@ -547,15 +552,28 @@ export default function GroupCallOverlay() {
         <div className="flex h-full min-h-full flex-col gap-2 p-2 md:gap-3 md:p-4">
           {(call.call_type === 'video' || gridParticipants.some((p) => p.cameraOn)) &&
           count >= 3 ? (
-            <div key="grid-video" className="mesta-layout-fade relative min-h-0 flex-1 h-full w-full">
-              <GroupVideoGrid participants={gridParticipants} width={viewportWidth} />
-            </div>
+            isDesktop ? (
+              <div
+                key="desktop-stage"
+                className="mesta-layout-fade relative min-h-0 flex-1 h-full w-full"
+              >
+                <GroupDesktopStage
+                  participants={gridParticipants}
+                  featuredId={stage?.userId ?? null}
+                />
+              </div>
+            ) : (
+              <div key="grid-video" className="mesta-layout-fade relative min-h-0 flex-1 h-full w-full">
+                <GroupVideoGrid participants={gridParticipants} width={viewportWidth} />
+              </div>
+            )
           ) : mode === 'duo' ? (
             <div key="duo" className="mesta-layout-fade relative min-h-0 flex-1 h-full w-full">
               <CallStage
                 participants={duoItems}
                 primaryId={duoPrimaryId}
                 onPrimaryChange={setDuoPrimaryId}
+                reserveChrome={false}
               />
             </div>
           ) : (

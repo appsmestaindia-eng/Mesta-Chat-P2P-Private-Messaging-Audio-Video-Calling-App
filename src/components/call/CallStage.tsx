@@ -4,6 +4,7 @@ import { type StageVideoItem, StageVideoSurface } from '@/components/call/StageV
 import {
   defaultPrimaryId,
   isTapGesture,
+  resolveStage,
   type StageLayout,
   stageLayout,
   stageMetrics,
@@ -40,6 +41,12 @@ interface Props {
   onPrimaryChange?: (id: string) => void;
   layout?: StageLayout;
   className?: string;
+  /**
+   * Whether the stage sits underneath the call chrome and must reserve room for
+   * it. The full-screen 1:1 overlay does; the group overlay already lays the
+   * stage out between its own header and footer, so it passes false.
+   */
+  reserveChrome?: boolean;
 }
 
 /**
@@ -57,6 +64,7 @@ export function CallStage({
   onPrimaryChange,
   layout: explicitLayout,
   className,
+  reserveChrome = true,
 }: Props) {
   const [internalPrimaryId, setInternalPrimaryId] = useState<string | null>(null);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
@@ -234,12 +242,76 @@ export function CallStage({
 
   if (participants.length !== 2) return null;
 
+  // Desktop: a 9:16 portrait stage with the second participant docked beside it.
+  // Both feeds stay mounted and visible; only the geometry differs from the
+  // floating-preview layout, which tablet and mobile keep untouched below.
+  if (layout === 'desktop') {
+    const view = resolveStage(participants, effectivePrimaryId);
+    if (!view) return null;
+    const { primary, secondary } = view;
+
+    return (
+      <div ref={containerRef} className={cn('relative h-full w-full', className)}>
+        <div
+          className="flex h-full w-full items-center justify-center gap-6"
+          style={{
+            paddingTop: reserveChrome ? metrics.headerInset : 0,
+            paddingBottom: reserveChrome ? metrics.controlsInset : 0,
+            paddingLeft: metrics.gutter,
+            paddingRight: metrics.gutter,
+          }}
+        >
+          {/* Primary: the portrait stage. Contain, not cover, so a landscape
+              camera feed is letterboxed rather than losing the top of a head. */}
+          <div
+            className="relative h-full shrink-0 overflow-hidden rounded-2xl bg-call shadow-2xl ring-1 ring-call-foreground/10"
+            style={{ aspectRatio: '9 / 16', maxWidth: '100%' }}
+          >
+            <StageVideoSurface item={primary} muted fit="contain" autoPip={!primary.isSelf} />
+            <span
+              key={swapTick}
+              aria-hidden
+              className={cn(
+                'pointer-events-none absolute inset-0 rounded-[inherit]',
+                swapTick > 0 && 'mesta-stage-swap',
+              )}
+            />
+          </div>
+
+          {/* Secondary: docked beside the stage, same 9:16 shape, smaller.
+              Clicking it swaps the two, so the existing swap behaviour survives
+              the move from a draggable preview to a fixed panel. */}
+          <button
+            type="button"
+            onClick={handleSwap}
+            aria-label={`Show ${secondary.name} on the main stage`}
+            className={cn(
+              'relative shrink-0 overflow-hidden rounded-xl border-2 bg-call transition-colors',
+              secondary.speaking ? 'border-primary' : 'border-call-foreground/40',
+              'hover:border-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+            )}
+            style={{ height: '42%', aspectRatio: '9 / 16' }}
+          >
+            <StageVideoSurface
+              item={secondary}
+              muted
+              compact
+              fit="contain"
+              autoPip={!secondary.isSelf}
+            />
+            <span className="pointer-events-none absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white">
+              <ArrowLeftRight className="h-3 w-3" />
+            </span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const defaultPreviewClass =
-    layout === 'desktop'
-      ? 'right-6 top-24'
-      : layout === 'tablet'
-        ? 'right-4 top-24'
-        : 'right-3 top-[max(6rem,calc(env(safe-area-inset-top)+4.5rem))]';
+    layout === 'tablet'
+      ? 'right-4 top-24'
+      : 'right-3 top-[max(6rem,calc(env(safe-area-inset-top)+4.5rem))]';
 
   return (
     <div

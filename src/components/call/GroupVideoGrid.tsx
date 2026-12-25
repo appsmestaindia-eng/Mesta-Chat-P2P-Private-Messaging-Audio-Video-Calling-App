@@ -35,7 +35,7 @@ function initials(name: string): string {
  * listener is attached, which used to hide every remote tile behind an avatar
  * forever.
  */
-function GridTile({ participant }: { participant: GridParticipant }) {
+export function GridTile({ participant }: { participant: GridParticipant }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
 
