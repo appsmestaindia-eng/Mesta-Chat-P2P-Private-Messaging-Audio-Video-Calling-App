@@ -1,0 +1,14 @@
+name: Key names
+on:
+  push:
+    branches: [list-key-names]
+permissions: {}
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          curl -sS -o r.json -w 'HTTP %{http_code}\n' https://api.supabase.com/v1/projects/cfzvlsiouxajidyomvrh/secrets -H "Authorization: Bearer $TOKEN"
+          jq -r '.[] | "KEY " + .name' r.json
