@@ -10,7 +10,7 @@ import {
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/db/supabase';
 import { fetchMyProfile, logSecurityEvent, touchLastSeen } from '@/services/api';
-import { ensureDevice, openDevice } from '@/lib/e2ee';
+import { ensureDevice, keepSharingKeys, openDevice } from '@/lib/e2ee';
 import { clearChatMemory } from '@/lib/chatMemory';
 import { clearAccount, clearAll } from '@/lib/chatCache';
 import { setPushUser } from '@/lib/androidApp';
@@ -115,6 +115,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         .catch(() => undefined);
     }
   }, []);
+
+  useEffect(() => (deviceReady && user?.id ? keepSharingKeys() : undefined), [deviceReady, user?.id]);
 
   useEffect(() => {
     const previous = cachedAccountRef.current;

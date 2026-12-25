@@ -127,14 +127,7 @@ export async function distributeConversationKey(
     .eq('conversation_id', conversationId);
 
   const covered = new Set(force ? [] : (existing ?? []).map((row) => row.device_id));
-  const rows: {
-    conversation_id: string;
-    user_id: string;
-    device_id: string;
-    sender_device_id: string;
-    wrapped_key: string;
-    iv: string;
-  }[] = [];
+  const rows: KeyRow[] = [];
 
   for (const device of devices ?? []) {
     if (!device.id || !device.user_id || covered.has(device.id)) continue;
@@ -156,9 +149,93 @@ export async function distributeConversationKey(
   }
 
   if (rows.length) {
-    const { error } = await supabase.from('conversation_keys').insert(rows);
-    if (error) console.error('key distribution failed', error.message);
+    await insertKeys(rows);
   }
+}
+
+interface KeyRow {
+  conversation_id: string;
+  user_id: string;
+  device_id: string;
+  sender_device_id: string;
+  wrapped_key: string;
+  iv: string;
+}
+
+/** Two devices can fill the same gap at once; the first one counts. */
+async function insertKeys(rows: KeyRow[]): Promise<void> {
+  const { error } = await supabase
+    .from('conversation_keys')
+    .upsert(rows, { onConflict: 'conversation_id,device_id', ignoreDuplicates: true });
+  if (error) console.error('key distribution failed', error.message);
+}
+
+let sharing = false;
+
+/**
+ * Passes on chat keys this device holds to member devices that lack them, such
+ * as the website after someone signed in there with the account of their phone.
+ */
+export async function shareMissingKeys(): Promise<void> {
+  const me = identity;
+  if (!me || sharing) return;
+  sharing = true;
+  try {
+    const { data } = await db.rpc('missing_conversation_keys', { p_device_id: me.deviceId });
+    const gaps = (data ?? []) as {
+      conversation_id: string;
+      user_id: string;
+      device_id: string;
+      public_key: JsonWebKey;
+      wrapped_key: string;
+      iv: string;
+      sender_public_key: JsonWebKey;
+    }[];
+    const keys = new Map<string, Promise<CryptoKey>>();
+    const rows: KeyRow[] = [];
+    for (const gap of gaps) {
+      const id = gap.conversation_id;
+      try {
+        // The server's current key, never an older one still in memory.
+        let key = keys.get(id);
+        if (!key) {
+          key = unwrap(me, id, { ...gap, public_key: gap.sender_public_key });
+          keys.set(id, key);
+        }
+        const kek = await C.deriveKek(me.pair.privateKey, await C.importPublicKey(gap.public_key), id);
+        const { wrapped, iv } = await C.wrapConversationKey(kek, await key);
+        rows.push({
+          conversation_id: id,
+          user_id: gap.user_id,
+          device_id: gap.device_id,
+          sender_device_id: me.deviceId,
+          wrapped_key: wrapped,
+          iv,
+        });
+      } catch {
+        // This device cannot open or wrap that one; another device may.
+      }
+    }
+    if (rows.length) await insertKeys(rows);
+  } catch {
+    // Tried again soon.
+  } finally {
+    sharing = false;
+  }
+}
+
+/** Runs now, whenever the app comes to the front, and while it is in use. */
+export function keepSharingKeys(): () => void {
+  const run = () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) void shareMissingKeys();
+  };
+  run();
+  const timer = window.setInterval(run, 30_000);
+  document.addEventListener('visibilitychange', run);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener('visibilitychange', run);
+  };
 }
 
 const GAP_FILL_INTERVAL_MS = 60_000;
@@ -398,6 +475,8 @@ export async function rotateConversationKey(conversationId: string): Promise<Cry
     .delete()
     .eq('conversation_id', conversationId)
     .lt('created_at', startedAt);
+  // Devices that still had an old row could not get the new key above.
+  await distributeConversationKey(conversationId, key);
   return key;
 }
 
