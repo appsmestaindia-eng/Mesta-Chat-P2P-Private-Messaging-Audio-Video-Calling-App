@@ -175,7 +175,9 @@ const SNIFF_TO_MIME: Record<Exclude<Sniffed, null>, string[]> = {
   jpeg: ['image/jpeg'],
   png: ['image/png'],
   webp: ['image/webp'],
-  heic: ['image/heic'],
+  // Browsers cannot draw these, so they travel as a document. The Android app
+  // turns them into JPEG before they get here.
+  heic: ['application/octet-stream'],
   gif: ['image/gif'],
   pdf: ['application/pdf'],
   zip: [

@@ -3,10 +3,14 @@ package com.mestachat.mestatech;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.webkit.MimeTypeMap;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -58,6 +62,10 @@ final class IncomingShare {
                     if (!copy(context, uri, target)) continue;
                     String name = name(context, uri);
                     String type = type(context, uri, name, fallbackType);
+                    if (type.matches("image/(hei[cf].*|avif)") && toJpeg(target)) {
+                        type = "image/jpeg";
+                        name = name.replaceAll("\\.[^.]*$", "") + ".jpg";
+                    }
                     files.put(new JSONObject()
                         .put("name", name)
                         .put("type", type)
@@ -120,6 +128,27 @@ final class IncomingShare {
                 output.write(buffer, 0, read);
             }
             return true;
+        }
+    }
+
+    /** Phone cameras can save HEIC, which no chat page can show. */
+    private static boolean toJpeg(File file) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false;
+        try {
+            Bitmap photo = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int longest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                if (longest > 4096) decoder.setTargetSampleSize((longest + 4095) / 4096);
+            });
+            ByteArrayOutputStream jpeg = new ByteArrayOutputStream();
+            if (!photo.compress(Bitmap.CompressFormat.JPEG, 92, jpeg)) return false;
+            photo.recycle();
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                jpeg.writeTo(output);
+            }
+            return true;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return false; // It is still sent, as a document.
         }
     }
 

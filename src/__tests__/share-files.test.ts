@@ -12,7 +12,7 @@ describe('files shared from other apps', () => {
     ['a photo with a vague type', file(JPEG, 'IMG', 'image/*'), 'image/jpeg'],
     ['a photo named with the wrong type', file(JPEG, 'a.png', 'image/png'), 'image/jpeg'],
     ['a voice note', file('OggS00000000', 'v.opus', 'audio/ogg; codecs=opus'), 'audio/ogg'],
-    ['a Samsung photo', file('xxxxftypheic', 'a.heic', 'image/heic'), 'image/heic'],
+    ['an unconverted HEIC photo', file('xxxxftypheic', 'a.heic', 'image/heic'), 'application/octet-stream'],
     ['a contact card', file('BEGIN:VCARD', 'a.vcf', 'text/x-vcard'), 'text/plain'],
     ['an unusual document', file('data', 'a.epub', 'application/epub+zip'), 'application/epub+zip'],
   ])('accepts %s', async (_name, shared, mime) => {
