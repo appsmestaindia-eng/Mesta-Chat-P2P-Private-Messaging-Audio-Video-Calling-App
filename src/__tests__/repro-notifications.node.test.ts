@@ -36,7 +36,7 @@ describe('Notification Pipeline Specs', () => {
   it('migration extends mark_conversation_read and creates mark_notification_read RPC', () => {
     const migrationPath = path.resolve(
       __dirname,
-      '../../supabase/migrations/20261218125000_mark_notifications_read_rpc.sql',
+      '../../supabase/migrations-medo/20261218125000_mark_notifications_read_rpc.sql',
     );
     const sqlContent = fs.readFileSync(migrationPath, 'utf8');
 
