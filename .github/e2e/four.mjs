@@ -28,7 +28,7 @@ const has=(t)=>`!![...document.querySelectorAll('button')].find(e=>(e.getAttribu
 const go=(p)=>js(`history.pushState(null,'',${JSON.stringify(p)});dispatchEvent(new PopStateEvent('popstate'));1`);
 const ui=()=>{adb('shell uiautomator dump /sdcard/u.xml');return adb('exec-out cat /sdcard/u.xml')};
 const br=await chromium.launchPersistentContext('/tmp/bprofile',{args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream'],permissions:['microphone','camera']});
-const B=await br.newPage();
+const B=await br.newPage();const ws2=[];const T0=Date.now();B.on('websocket',s=>{ws2.push([Date.now()-T0,'OPEN']);s.on('close',()=>ws2.push([Date.now()-T0,'CLOSE']));for(const d of ['framesent','framereceived'])s.on(d,f=>{const t=String(f.payload);if(t.includes('incoming-calls'))ws2.push([Date.now()-T0,d.slice(5,9),t.replace(/eyJ[\w.-]+/g,'JWT').slice(0,330)])})});
 // ---- 4 the same username and password on the website and in the app
 await B.goto('http://localhost:4173/login');await B.evaluate(`localStorage.setItem('mesta:onboarded:${b.user.id}','1')`);
 const webLogin=async(p,u)=>{await p.fill('#username',u);await p.fill('#password','Test-pass-123');await p.click('button[type=submit]');await p.waitForURL('**/app**',{timeout:40000})};
@@ -44,7 +44,7 @@ await js(`document.querySelector('button[type=submit]')?.click()`);const inn=awa
 const appUser=await js(`JSON.parse(localStorage.getItem('sb-localhost-auth-token')||'null')?.user?.id`);
 ok('4 the same credentials open the same account on website and app',r1&&inn>=0&&webUser===a.user.id&&appUser===webUser,`website ${r1}, app ${inn} ms`);if(inn<0){shot('login');say(await js('document.body.innerText.slice(0,300)'))}
 
-await js(tapChat(main).replace("const f=()=>document.querySelector('[data-message-id]')?","const f=()=>document.querySelector('textarea')?"));
+await until(async()=>(await js(`!!document.querySelector('a[href="/app/chats/${main}"]')`)),20000);await js(tapChat(main).replace("const f=()=>document.querySelector('[data-message-id]')?","const f=()=>document.querySelector('textarea')?"));
 {const t=await until(async()=>(await js(texts)||[]).includes('written on the website'),60000);ok('4 the app shows what this account wrote on the website',t>=0,t+' ms after opening, texts '+JSON.stringify(await js(texts)))}
 await B.locator('textarea[placeholder^="Write"]').fill('from the website');await B.keyboard.press('Enter');
 ok('4 a message from the website arrives in the app',await until(async()=>(await js(texts)||[]).includes('from the website'),30000)>=0);
@@ -83,7 +83,7 @@ u=ui();ok('1 group invite link opens the share sheet',/chooser|ResolverActivity|
 await go('/app');await sleep(1500);
 const svc=()=>adb(`shell dumpsys activity services ${P}`).includes('.ScreenCaptureService');const proj=()=>!/^\s*null|mMediaProjection=null/m.test(adb('shell dumpsys media_projection'))&&adb('shell dumpsys media_projection').includes(P);
 const call=async(n)=>{await go('/app/chats/'+main);await until(()=>js(has('Start voice call')),10000);await sleep(800);await js(btn('Start voice call'));
- try{await B.locator('button[aria-label="Accept"]').click({timeout:25000})}catch{shot('nocall'+n);say('call text',await js('document.body.innerText.slice(0,300)'));return false}
+ try{await B.locator('button[aria-label="Accept"]').click({timeout:25000})}catch{shot('nocall'+n);say('B frames',Date.now()-T0,JSON.stringify(ws2.slice(0,14)).slice(0,4200));say('B frames end',JSON.stringify(ws2.slice(-5)));say('B phase',(await B.evaluate('location.pathname+document.body.innerText.slice(0,200)')).replace(/\n/g,' / '));say('call text',await js('document.body.innerText.slice(0,300)'));return false}
  if(await until(()=>js(has('Share screen')),30000)<0){shot('nocall'+n);say('not connected',await js('document.body.innerText.slice(0,300)'));return false}
  await sleep(1500);await js(btn('Share screen'));for(let i=0;i<6;i++){await sleep(2200);if(svc()&&!/systemui/.test(top()))break;tapText('start now','share screen','share entire screen','next','start')}
  const on=await until(()=>js(has('Stop sharing screen')),8000)>=0;await sleep(3000);
