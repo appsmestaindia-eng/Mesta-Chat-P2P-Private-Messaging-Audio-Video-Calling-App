@@ -446,9 +446,10 @@ export default function GroupCallOverlay() {
 
   const count = participants.length;
   const pinned = pinnedStage ? participants.find((p) => p.userId === pinnedStage) : undefined;
-  // Deliberately not speaker-driven: promoting whoever talks would reflow the
-  // whole grid every time someone clears their throat. The ring shows who is
-  // speaking; only a manual pin changes the layout.
+  // The grid is deliberately not speaker-driven: promoting whoever talks would
+  // reflow every tile each time someone clears their throat. The ring shows who
+  // is speaking; only a manual pin changes the grid order. The desktop stage is
+  // the exception — it has room for one face, so it follows the speaker there.
   const stage = pinned ?? participants.find((p) => !p.isSelf) ?? participants[0];
   const strip = participants.filter((p) => p.userId !== stage?.userId);
   const joinedIds = new Set(participants.map((p) => p.userId));
@@ -559,7 +560,7 @@ export default function GroupCallOverlay() {
               >
                 <GroupDesktopStage
                   participants={gridParticipants}
-                  featuredId={stage?.userId ?? null}
+                  pinnedId={pinnedStage ?? null}
                 />
               </div>
             ) : (
