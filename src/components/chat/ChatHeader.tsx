@@ -29,6 +29,17 @@ import { fetchConversation, fetchActiveGroupCall, type GroupCall } from '@/servi
 import { ProfilePopup } from '@/components/profile/ProfilePopup';
 import { GroupInfoDialog } from '@/components/profile/GroupInfoDialog';
 import { ScheduledMessagesSheet } from '@/components/chat/ScheduledMessagesSheet';
+import { ChatBackgroundCustomizer } from '@/components/chat/ChatBackgroundCustomizer';
+import { ChatBackgroundScopeDialog } from '@/components/chat/ChatBackgroundScopeDialog';
+import { useChatBackground } from '@/hooks/useChatBackground';
+import {
+  applyBackgroundToCache,
+  emitBackgroundChange,
+  writeCachedBackgrounds,
+  type ChatBackground,
+  type ChatBackgroundScope,
+} from '@/lib/chatBackground';
+import { saveChatBackground } from '@/services/chatBackgrounds';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ImageLightbox } from '@/components/common/ImageLightbox';
 import { Badge } from '@/components/ui/badge';
@@ -159,6 +170,10 @@ export function ChatHeader({
   const [reportOpen, setReportOpen] = useState(false);
   const [nickOpen, setNickOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [pendingBackground, setPendingBackground] = useState<ChatBackground | null>(null);
+  const [savingBackground, setSavingBackground] = useState(false);
+  const [backgroundError, setBackgroundError] = useState<string | null>(null);
   const [nickDraft, setNickDraft] = useState('');
   const [blockOpen, setBlockOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
@@ -184,6 +199,34 @@ export function ChatHeader({
   const [leaving, setLeaving] = useState(false);
 
   const isGroup = conversation.type === 'group';
+  const { background: chatBackground, rows: backgroundRows } = useChatBackground(
+    conversation.id,
+    isGroup,
+  );
+
+  // The draft only reaches the database once a scope is confirmed, so closing
+  // the scope dialog is a true cancel rather than a silent "this chat" apply.
+  const applyBackground = async (scope: ChatBackgroundScope) => {
+    if (!pendingBackground) return;
+    setSavingBackground(true);
+    setBackgroundError(null);
+    try {
+      const target = scope === 'chat' ? conversation.id : null;
+      await saveChatBackground(scope, target, pendingBackground);
+      writeCachedBackgrounds(
+        applyBackgroundToCache(backgroundRows, scope, target, pendingBackground),
+      );
+      emitBackgroundChange();
+      setScopeOpen(false);
+      setPendingBackground(null);
+    } catch (applyError) {
+      setBackgroundError(
+        applyError instanceof Error ? applyError.message : 'The background could not be saved.',
+      );
+    } finally {
+      setSavingBackground(false);
+    }
+  };
 
   // A group call can be running without this member being in it. Poll the
   // server so the header offers Join instead of starting a second call.
@@ -700,7 +743,7 @@ export function ChatHeader({
                 ) : (
                   <DropdownMenuItem onSelect={() => setBlockOpen(true)}>Block user</DropdownMenuItem>
                 )}
-                <DropdownMenuItem onSelect={() => setThemeOpen(true)}>Chat theme</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setThemeOpen(true)}>Chat background</DropdownMenuItem>
               </>
             )}
             <DropdownMenuItem onSelect={() => setReportOpen(true)}>
@@ -945,15 +988,26 @@ export function ChatHeader({
       </Dialog>
 
       {/* Report */}
-      <ChatThemePicker
-        conversationId={conversation.id}
+      <ChatBackgroundCustomizer
         open={themeOpen}
         onOpenChange={setThemeOpen}
-        onApplied={(themeId) =>
-          window.dispatchEvent(
-            new CustomEvent('mesta:chat-theme', { detail: { conversationId: conversation.id, themeId } }),
-          )
-        }
+        initial={chatBackground}
+        onApply={(background) => {
+          setPendingBackground(background);
+          setThemeOpen(false);
+          setScopeOpen(true);
+        }}
+      />
+      <ChatBackgroundScopeDialog
+        open={scopeOpen}
+        onOpenChange={(next) => {
+          setScopeOpen(next);
+          if (!next) setPendingBackground(null);
+        }}
+        isGroup={isGroup}
+        saving={savingBackground}
+        error={backgroundError}
+        onConfirm={(scope) => void applyBackground(scope)}
       />
       <Dialog open={nickOpen} onOpenChange={setNickOpen}>
         <DialogContent className="max-w-[calc(100%-2rem)] md:max-w-md">
@@ -1177,5 +1231,5 @@ export function ChatHeader({
       />
     </header>
   );
-}import { ChatThemePicker } from '@/components/chat/ChatThemePicker';
+}
 

@@ -337,6 +337,73 @@ export type Database = {
           },
         ]
       }
+      chat_backgrounds: {
+        Row: {
+          conversation_id: string | null
+          id: string
+          kind: Database["public"]["Enums"]["chat_background_kind"]
+          scope: Database["public"]["Enums"]["chat_background_scope"]
+          updated_at: string
+          user_id: string
+          value: string
+        }
+        ComputedFields: never
+        Insert: {
+          conversation_id?: string | null
+          id?: string
+          kind: Database["public"]["Enums"]["chat_background_kind"]
+          scope: Database["public"]["Enums"]["chat_background_scope"]
+          updated_at?: string
+          user_id?: string
+          value: string
+        }
+        Update: {
+          conversation_id?: string | null
+          id?: string
+          kind?: Database["public"]["Enums"]["chat_background_kind"]
+          scope?: Database["public"]["Enums"]["chat_background_scope"]
+          updated_at?: string
+          user_id?: string
+          value?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "chat_backgrounds_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "chat_backgrounds_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "admin_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "chat_backgrounds_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "chat_backgrounds_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "public_profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "chat_backgrounds_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "visible_profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       contact_notification_settings: {
         Row: {
           contact_id: string
@@ -4685,6 +4752,7 @@ export type Database = {
           iv: string
           media_meta: Json
           media_path: string
+          status: string
         }[]
       }
       peek_purge_expired: {
@@ -4947,6 +5015,8 @@ export type Database = {
       account_status: "active" | "suspended"
       call_status: "ringing" | "active" | "ended" | "missed" | "declined"
       call_type: "audio" | "video"
+      chat_background_kind: "color" | "theme" | "image"
+      chat_background_scope: "chat" | "direct" | "group" | "all"
       conversation_type: "direct" | "group"
       discoverability_level: "everyone" | "contacts" | "nobody"
       feedback_category:
@@ -5112,6 +5182,8 @@ export const Constants = {
       account_status: ["active", "suspended"],
       call_status: ["ringing", "active", "ended", "missed", "declined"],
       call_type: ["audio", "video"],
+      chat_background_kind: ["color", "theme", "image"],
+      chat_background_scope: ["chat", "direct", "group", "all"],
       conversation_type: ["direct", "group"],
       discoverability_level: ["everyone", "contacts", "nobody"],
       feedback_category: [

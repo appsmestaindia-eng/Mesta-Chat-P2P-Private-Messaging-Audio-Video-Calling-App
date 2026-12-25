@@ -57,7 +57,7 @@ import {
   writeMembers,
   writeMessages,
 } from '@/lib/chatCache';
-import { readChatTheme, themeStyle } from '@/lib/chatTheme';
+import { chatBackgroundStyle, useChatBackground } from '@/hooks/useChatBackground';
 import { decryptMessage, encryptMessage, getConversationKey, subscribeConversationKey } from '@/lib/e2ee';
 import { flushOutbox, onOutboxSent } from '@/lib/outbox';
 import { consumeSwitchElapsed, recordChatOpen } from '@/lib/perf';
@@ -166,19 +166,16 @@ export default function ChatRoomPage() {
   // the list after the user has already moved on.
   const jumpTokenRef = useRef(0);
   const highlightTimerRef = useRef<number | null>(null);
-  const [chatTheme, setChatTheme] = useState(() => readChatTheme(conversationId));
-  useEffect(() => {
-    const onTheme = (event: Event) => {
-      const detail = (event as CustomEvent<{ conversationId: string }>).detail;
-      if (detail?.conversationId === conversationId) setChatTheme(readChatTheme(conversationId));
-    };
-    window.addEventListener('mesta:chat-theme', onTheme);
-    return () => window.removeEventListener('mesta:chat-theme', onTheme);
-  }, [conversationId]);
+  // The wallpaper is resolved from the per-chat, category and global rows by
+  // useChatBackground, which is called below once the conversation type is known.
 
   const { user, deviceReady } = useAuth();
 
   const [conversation, setConversation] = useState<Conversation | null>(null);
+  const { background: chatBackground } = useChatBackground(
+    conversationId,
+    conversation?.type === 'group',
+  );
   const groupPerms = useGroupPermissions(
     conversationId,
     user?.id,
@@ -1998,7 +1995,7 @@ export default function ChatRoomPage() {
           }, 150);
         }}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-        style={themeStyle(chatTheme)}
+        style={chatBackgroundStyle(chatBackground)}
       >
         <div ref={contentRef} className="mx-auto w-full max-w-3xl px-3 py-4 md:px-6">
           <div className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">

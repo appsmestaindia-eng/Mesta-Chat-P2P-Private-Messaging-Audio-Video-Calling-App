@@ -19,6 +19,13 @@ file_size_limit = "25MiB"
 public = false
 file_size_limit = "25MiB"
 
+# Custom chat wallpapers. Public read so the background paints without a signed
+# URL that would expire mid-session; uploads are owner-scoped by RLS.
+[storage.buckets.chat-backgrounds]
+public = true
+file_size_limit = "1MiB"
+allowed_mime_types = ["image/png", "image/jpeg", "image/webp"]
+
 [functions.auth-register]
 enabled = true
 verify_jwt = false

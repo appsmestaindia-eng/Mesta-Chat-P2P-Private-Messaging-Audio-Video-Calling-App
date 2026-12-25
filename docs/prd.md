@@ -1,22 +1,22 @@
 # Requirements Document
 
 ## 1. Application Overview
-Mesta Chat is a privacy-focused web messaging platform featuring secure authentication, end-to-end encrypted messaging, peer-to-peer file transfer, an in-app full-screen camera system, an encrypted in-app location sharing system with interactive map previews, a WhatsApp-style message composer, stacked swipe-card Movements, WebRTC calling, and message forwarding capabilities with anti-spam rate limits. This release delivers a redesigned, premium desktop calling experience for both 1-to-1 and group audio/video calls, alongside the native \"Mesta Peek\" (One-Time View) ephemeral messaging feature. The desktop calling interface leverages full widescreen viewport dimensions, presenting large active video feeds, floating picture-in-picture secondary feeds for 1-to-1 calls, a dynamic active-speaker stage with dedicated participant side panels for group calls, screen sharing, real-time in-call controls, connection indicators, and full-screen presentation without video distortion.
+Mesta Chat is a privacy-focused web messaging platform featuring secure authentication, end-to-end encrypted messaging, peer-to-peer file transfer, an in-app full-screen camera system, encrypted location sharing with interactive map previews, WebRTC desktop and mobile calling, single-view ephemeral messaging (Mesta Peek), and responsive chat interfaces. This release updates message action interactions across device viewports and introduces a comprehensive Chat Background Theming system. The update removes three-dot message action buttons on mobile and tablet viewports in favor of native long-press gesture handling while preserving the desktop hover/click three-dot menu. Additionally, users can personalize chat backgrounds using solid colors, built-in theme presets, or custom uploaded images, accompanied by a live preview with mock message bubbles and configurable application scopes (current chat, all individual chats, all group chats, or all chats).
 
 ## 2. User & Usage Scenarios
-- **Desktop Calling Users (1-to-1 Calls)**:
-  - Initiate or join 1-to-1 audio or video calls on desktop browsers.
-  - View the remote participant in a large, unconstrained viewport while previewing the local video feed in a draggable/docked floating picture-in-picture window.
-  - Toggle microphone mute, camera toggle, screen sharing, in-call chat, and full-screen mode from a streamlined bottom floating control bar.
-- **Desktop Calling Users (Group Calls)**:
-  - Initiate or join group audio, video, or hybrid calls on desktop browsers.
-  - View the active speaker dynamically featured on the primary main stage, with remaining participants rendered in an organized side thumbnail panel.
-  - Access in-call participant roster management, raise reactions, exchange in-call messages, and toggle screen shares.
-- **General Messaging Users (Senders & Recipients)**:
-  - Utilize Mesta Peek single-view messaging for text, voice notes, photos, videos, and documents with instant memory purge upon closure.
-  - Access standard encrypted messaging, camera capture, location sharing, and P2P file transfers across desktop and mobile browsers.
-- **Super Admins**:
-  - Monitor user accounts, rate limits, calling server health metrics, and audit logs without access to decrypted user content or call streams.
+- **Mobile & Tablet Messaging Users**:
+  - Navigate conversation threads with clean message bubble layouts without per-message three-dot buttons.
+  - Long-press any message bubble to trigger the context action menu (Reply, Forward, Delete, Revoke Peek, Copy).
+- **Desktop Messaging Users**:
+  - Access message action menus directly via the persistent or hover three-dot menu icon adjacent to each message bubble.
+- **Users Customizing Chat Backgrounds**:
+  - Open chat wallpaper/background settings from individual/group chat headers or global application settings.
+  - Choose between preset solid colors, curated built-in graphical themes, or upload a custom image file from their local device.
+  - Preview the selected background live behind sample incoming and outgoing message bubbles to evaluate visual aesthetics and text contrast.
+  - Choose the application scope when applying: \"Only this chat\", \"All individual chats\", \"All group chats\", or \"All chats (individual and group)\".
+  - Retain customized backgrounds across sessions and device restarts without affecting other participants' chat views.
+- **Desktop Calling Users & Super Admins**:
+  - Maintain full access to widescreen WebRTC calling layouts, in-call controls, ephemeral messaging, and administrative management.
 
 ## 3. Page Structure & Functional Specifications
 
@@ -32,43 +32,43 @@ Mesta Chat
 │   ├── Navigation
 │   │   ├── Chats Module
 │   │   │   ├── Direct & Group Conversation Channels
-│   │   │   ├── Chat Message List
-│   │   │   │   ├── Standard Encrypted Messages & Media
-│   │   │   │   ├── Mesta Peek Message Cards
-│   │   │   │   │   ├── Unopened State (Tap to view once)
-│   │   │   │   │   ├── Consumed State (Permanently Opened / Expired)
-│   │   │   │   │   └── Sender Status Indicator (Not Yet Viewed / Viewed by X)
-│   │   │   │   ├── Mesta Peek Secure Viewer Overlay
-│   │   │   │   ├── Single Message Actions (Reply, Forward, Delete, Revoke Peek)
-│   │   │   │   └── Multi-Select Mode
-│   │   │   ├── Message Composer (Attachment, Text, Peek Toggle, Camera, Mic, Send)
-│   │   │   ├── Pre-Send Media Preview Modal
+│   │   │   ├── Chat Conversation View
+│   │   │   │   ├── Chat Header (Title, Presence, Call Actions, Chat Theme/Wallpaper Option)
+│   │   │   │   ├── Dynamic Chat Background Canvas
+│   │   │   │   ├── Chat Message List
+│   │   │   │   │   ├── Standard Encrypted Messages & Media
+│   │   │   │   │   ├── Mesta Peek Message Cards
+│   │   │   │   │   ├── Desktop Message Three-Dot Action Trigger (Desktop Viewports Only)
+│   │   │   │   │   ├── Long-Press Context Action Sheet (Mobile & Tablet Viewports)
+│   │   │   │   │   └── Single / Multi-Select Message Actions
+│   │   │   │   ├── Message Composer
+│   │   │   │   └── Pre-Send Media Preview Modal
+│   │   │   ├── Chat Background Customizer (Modal / View)
+│   │   │   │   ├── Background Source Selector
+│   │   │   │   │   ├── Solid Color Palette
+│   │   │   │   │   ├── Built-In Theme Gallery
+│   │   │   │   │   └── Custom Image Upload Button
+│   │   │   │   ├── Live Interactive Chat Preview
+│   │   │   │   │   ├── Dynamic Background Render
+│   │   │   │   │   ├── Sample Incoming & Outgoing Message Bubbles
+│   │   │   │   │   └── Contrast / Readability Validation
+│   │   │   │   ├── Action Controls (Cancel, Apply)
+│   │   │   │   └── Scope Selection Dialog
+│   │   │   │       ├── Option: Only this chat
+│   │   │   │       ├── Option: All individual chats
+│   │   │   │       ├── Option: All group chats
+│   │   │   │       └── Option: All chats (individual and group)
 │   │   │   ├── In-App Full-Screen Camera Interface
-│   │   │   ├── Attachment Action Menu
 │   │   │   ├── In-App Location Interface
 │   │   │   └── P2P File Transfer System
 │   │   ├── Find Friends Module
 │   │   ├── Calls Module
-│   │   │   ├── Call History & Active Channels
 │   │   │   ├── Desktop Call Stage (Desktop Viewports Only)
-│   │   │   │   ├── Call Header (Participant / Group Name, Duration Counter, Connection Quality Badge, Full-Screen Toggle)
-│   │   │   │   ├── Primary Video / Speaker Stage (Aspect-Ratio Fitted Presentation)
-│   │   │   │   ├── 1-to-1 Floating Self-View Window (Picture-in-Picture)
-│   │   │   │   ├── Group Call Participant Side Panel (Thumbnails, Audio Waveforms, Mute Indicators)
-│   │   │   │   ├── In-Call Collapsible Side Drawer (In-Call Text Chat & Participant List)
-│   │   │   │   └── Bottom Floating Control Bar
-│   │   │   │       ├── Microphone Toggle Button (Mute / Unmute)
-│   │   │   │       ├── Camera Toggle Button (Video On / Off)
-│   │   │   │       ├── Screen Share Button (Start / Stop)
-│   │   │   │       ├── Participant List Drawer Toggle
-│   │   │   │       ├── In-Call Chat Drawer Toggle
-│   │   │   │       ├── In-Call Reactions Menu Button
-│   │   │   │       └── End Call Button
-│   │   │   └── Mobile / Tablet Calling Interface (Preserved Default Layout)
+│   │   │   └── Mobile / Tablet Calling Interface
 │   │   ├── Movements Module
 │   │   └── Profile Module
 │   ├── Notification Center
-│   └── Settings Module
+│   └── Settings Module (Includes Global Chat Wallpaper Preferences)
 └── 4. Super Admin Panel
     ├── User Management
     ├── Security & Audit Logs
@@ -76,83 +76,79 @@ Mesta Chat
     └── System & Configuration
 ```
 
-### 3.1 Authentication & Top Header
-- **Authentication**: Registration with username validation, email OTP verification, password login, and account recovery.
-- **Top Header**: Global brand identity, notification badge indicator, and settings shortcut.
+### 3.1 Chat Message Action Interaction by Viewport
+- **Mobile and Tablet Viewports**:
+  - Three-dot menu icons beside message bubbles are removed from the message stream.
+  - Triggering a long-press gesture on any message bubble opens the message context action menu (Reply, Forward, Delete, Revoke Peek, Copy).
+  - Message layout, spacing, and bubble rendering remain clean and uncluttered.
+- **Desktop Viewports**:
+  - The three-dot action menu trigger remains visible on hover or inline next to each message bubble as currently implemented.
+  - Clicking the three-dot menu opens the standard context action dropdown.
 
-### 3.2 Desktop Calling Redesign (Desktop Only)
-- **Desktop Viewport Layout Engine**:
-  - Replaces narrow portrait/centred 9:16 framing on desktop screens with a full-width, responsive widescreen interface.
-  - Mobile and tablet calling views remain completely unchanged.
-- **1-to-1 Call Layout**:
-  - **Main Stage**: Maximizes the remote participant's video or avatar profile card across the desktop viewport, maintaining native camera aspect ratios (letterboxing/pillarboxing where necessary) to avoid video distortion.
-  - **Floating Self-View**: Displays the local user video stream in a compact, floating picture-in-picture window overlay with rounded corners and subtle drop shadow, positioned over the lower corner without obscuring main controls.
-- **Group Call Layout**:
-  - **Active Speaker Stage**: Prominently spotlights the active speaker or active screen share in the primary stage area.
-  - **Participant Side Panel**: Arranges non-active participants in a vertical right-hand grid panel showing video streams, avatar fallbacks, participant names, and live audio activity rings.
-- **Call Header & Indicators**:
-  - Displays call title (recipient name or group name), real-time elapsed call duration timer (HH:MM:SS), and visual WebRTC connection quality indicator (Good, Fair, Poor).
-  - Includes windowed to full-screen toggle button supporting browser full-screen APIs.
-- **Bottom Floating Control Bar**:
-  - Positioned centrally at the bottom with clear visual active/inactive states:
-    - **Microphone**: Toggles audio transmission on and off.
-    - **Camera**: Toggles local video stream on and off.
-    - **Screen Share**: Prompts desktop browser screen/window picker to broadcast screen content.
-    - **Participants**: Toggles a side drawer displaying all connected participants and mute statuses.
-    - **Chat**: Toggles the in-call text messaging drawer.
-    - **Reactions**: Opens quick floating emoji reaction tray.
-    - **End Call**: Terminate connection and tear down WebRTC media streams.
+### 3.2 Chat Background Customizer
+- **Access Points**:
+  - Chat Header Menu: Customizes background starting from the active conversation context.
+  - Settings Module: Provides a global entry point to manage default chat wallpaper presets.
+- **Background Source Selection**:
+  - **Solid Colors**: Curated selection of neutral, dark, and vibrant background shades.
+  - **Built-In Themes**: High-resolution curated patterns, textures, and gradient wallpapers.
+  - **Custom Image Upload**: File picker enabling upload of personal images from the user's device storage.
+- **Live Chat Preview**:
+  - Displays a realistic mock conversation showing the selected background behind sample incoming and outgoing message bubbles.
+  - Validates that text, timestamps, read receipts, and bubble borders maintain high legibility and contrast.
+  - Provides **Cancel** (reverts unsaved selections and dismisses customizer) and **Apply** buttons.
+- **Application Scope Selection Dialog**:
+  - Triggered upon clicking **Apply** in the customizer.
+  - Prompts: \"Where would you like to apply this background?\" with four distinct options:
+    - **Only this chat**: Applies the selected background strictly to the current conversation channel.
+    - **All individual chats**: Updates all 1-to-1 direct messaging threads.
+    - **All group chats**: Updates all group conversation threads.
+    - **All chats (individual and group)**: Sets the selected background as the universal chat background across all conversations.
+  - Confirms selection and immediately updates the active chat canvas.
 
-### 3.3 Chats Module: Mesta Peek (One-Time View)
-- **Supported Formats**: Ephemeral text, voice recordings, captured photos, recorded videos, and attached documents.
-- **Sender Controls**: Toggle Mesta Peek mode in composer or pre-send preview modal; cancel unread Peek items prior to recipient opening; monitor real-time viewed/unopened delivery status.
-- **Recipient Viewing**: Unopened Mesta Peek message card displays \"Tap to view once\"; opening launches a secure full-screen overlay; closing immediately purges decryption data from local memory and permanently invalidates access tokens.
-- **Group Isolation**: Each group participant holds an independent access token; one member viewing does not consume the item for others.
-
-### 3.4 Message Stream, Camera, Location, and Core Modules
-- **Messaging & Forwarding**: Standard encrypted messaging, multi-select forwarding capped at 5 messages/recipients with anti-spam hourly rate limits (Mesta Peek items strictly excluded from forwarding).
-- **In-App Camera & Location**: Full-screen in-app camera with lens and flash controls; OpenFreeMap interactive location sharing.
-- **P2P File Transfer & Movements**: Direct encrypted file sharing and stacked 24-hour card feed.
-- **Super Admin Panel**: User list management, security audit logging, and service health monitoring.
+### 3.3 Core Platform Modules
+- **Authentication & Header**: Account registration, OTP validation, and global header controls.
+- **Desktop Calling & Mesta Peek**: Widescreen calling stage on desktop viewports and one-time view ephemeral messaging.
+- **Location & File Transfer**: Interactive map location sharing and P2P file transfers.
+- **Super Admin**: Administrative auditing, user moderation, and platform health monitoring.
 
 ## 4. Business Rules & Core Logic
-1. **Desktop Calling Viewport Rule**: The widescreen desktop call layout activates exclusively when the client viewport qualifies as desktop-class. Mobile and tablet breakpoints strictly render the default mobile calling UI.
-2. **Video Distortion Prevention**: Remote and local video streams must render with aspect-ratio preservation (object-fit: contain/cover with constrained ratios) to prevent stretching, distortion, or unwanted cropping across standard and full-screen modes.
-3. **Active Speaker Arbitration**: In group calls, the participant generating the dominant audio stream automatically transitions into the main stage. If a participant shares their screen, the screen share stream takes permanent priority on the main stage until stopped.
-4. **WebRTC & E2EE Continuity**: Desktop interface enhancements utilize the existing WebRTC signaling, ICE candidate exchanges, TURN relay routing, and media encryption pipelines without altering underlying cryptography protocols.
-5. **Functional Control Synchronization**: Control bar actions directly bind to live media tracks: muting audio disables the active MediaStreamTrack; disabling camera replaces local video with the user's avatar card across all peer connections.
-6. **One-Time Peek Access Enforcement**: Server-side token validation guarantees that once a recipient decrypts a Mesta Peek message, the token is recorded as consumed and all subsequent requests are rejected.
-7. **In-Memory Ephemeral Storage**: Content viewed within the Mesta Peek overlay is held exclusively in volatile memory and purged immediately upon exiting the overlay.
-8. **Forwarding Prohibition for Peek**: Mesta Peek messages cannot be forwarded, quoted, or included in multi-select batches.
-9. **Screen Share Exclusivity**: Only one participant in a group call may share a screen at any given time; initiating a new screen share prompts confirmation if another stream is active.
-10. **Brand and Theme Consistency**: All desktop calling UI components, buttons, badges, typography, and controls must strictly adhere to Mesta Chat design tokens and color schemes.
+1. **Viewport-Specific Message Menu Rule**: The three-dot icon is strictly hidden on mobile and tablet viewport breakpoints, relying solely on long-press touch gestures for message actions. Desktop viewports must retain the three-dot menu icon without layout regression.
+2. **Client-Side Theme Isolation**: Custom background choices are purely client-side user preferences. Applying or changing a chat background does not modify the background theme for other conversation participants.
+3. **Scope Inheritance and Override Hierarchy**:
+   - When \"Only this chat\" is selected, a channel-specific override key is stored for that specific chat ID.
+   - When \"All individual chats\" or \"All group chats\" is selected, the corresponding category-level default is updated, overriding standard defaults.
+   - When \"All chats (individual and group)\" is selected, the global wallpaper preference is updated, clearing or updating default fallbacks.
+   - Channel-specific overrides take precedence over category defaults, which take precedence over global defaults.
+4. **Local Persistence**: User wallpaper selections, custom image data references, and scope mappings must be persisted in local client storage so preferences remain intact across application restarts, refreshes, and app launches.
+5. **Text & Bubble Contrast Preservation**: Message bubble colors, text colors, and font styles remain consistent with Mesta Chat branding. Custom backgrounds render beneath message bubbles with appropriate backdrop constraints to ensure content readability.
+6. **Cross-Platform Compatibility**: Custom background selection, image upload, live preview, and scope application must function consistently across Android browsers, mobile browsers, tablet viewports, and desktop environments.
 
 ## 5. Exceptions & Boundary Cases
 
 | Scenario | Condition | Handling |
 | :--- | :--- | :--- |
-| Screen Share Permission Denied | User cancels browser screen picker dialog | Revert Screen Share button to inactive state without interrupting active audio/video feeds. |
-| Camera / Mic Hardware Disconnect | Peripheral unplugged or permission revoked mid-call | Gracefully switch media track to disabled, show avatar placeholder, and display hardware disconnect notice. |
-| Network Quality Degradation | WebRTC packet loss or high latency detected | Update connection quality badge to \"Poor\", automatically downscale video stream resolution to prioritize audio stability. |
-| Window Resizing / Full-Screen Exit | Desktop browser window resized or Esc pressed during full-screen | Dynamically recalculate layout dimensions, reposition floating PiP and side panels without reloading stream elements. |
-| Second Attempt to Open Mesta Peek | Recipient taps already consumed Peek card | Reject request, maintain \"Opened\" card state, and show expiration notice. |
-| Concurrent Multi-Device Peek Access | Same account attempts opening same Peek item simultaneously on two devices | Atomic server lock grants access to first request and permanently rejects second request. |
+| Unsupported Custom Image Format | User uploads an unsupported or corrupted image file | Display an error toast stating the file could not be loaded; keep the previous background selection in preview. |
+| Large Image File Selected | User selects a high-resolution image | Automatically optimize and scale the image client-side prior to storing to ensure smooth rendering and fast load times. |
+| Low Contrast Custom Image | User uploads a very bright or visually noisy image | Apply a subtle semi-transparent background overlay scrim behind message bubbles to maintain text readability. |
+| Storage Space Exhaustion | Local storage quota exceeded when saving custom image | Prompt a notification indicating storage limit reached and suggest choosing a solid color or built-in theme. |
+| Scope Dialog Dismissal | User closes or clicks outside the scope selection prompt | Cancel the application step without modifying existing chat backgrounds. |
 
 ## 6. Acceptance Criteria
-1. On desktop viewports, initiating or answering a 1-to-1 call renders a full-width desktop layout with the remote participant large on the main stage and local user in a floating picture-in-picture window.
-2. On desktop viewports, joining a group call renders the active speaker on the primary stage and other participants in the dedicated side panel.
-3. The bottom floating control bar provides operational toggle controls for Microphone, Camera, Screen Share, Participants drawer, Chat drawer, Reactions tray, and End Call.
-4. Screen sharing broadcasts the selected desktop window or screen to remote participants, replacing the main stage video without terminating existing audio streams.
-5. Full-screen mode toggles smoothly without video stretching or aspect ratio distortion.
-6. The call header accurately displays the call duration counter and WebRTC connection quality status in real time.
-7. Mobile and tablet calling layouts remain unchanged and function normally.
-8. Senders can dispatch text, audio, photo, video, and document Mesta Peek messages with verified one-time viewing enforcement.
-9. Recipients viewing a Mesta Peek item experience immediate memory clearance and token consumption upon closing the viewer overlay.
-10. Standard encrypted messaging, multi-select forwarding rate limits, camera, location sharing, and P2P file transfers operate without regressions.
+1. On mobile and tablet screen sizes, no three-dot menu icon is displayed beside message bubbles, and long-pressing a message bubble reliably opens the context action menu.
+2. On desktop screen sizes, the three-dot menu icon remains accessible on/beside each message bubble.
+3. Users can access the Chat Background Customizer and select from solid colors, built-in themes, or upload a custom image from their local device.
+4. The customizer displays a live preview showing realistic incoming and outgoing message bubbles rendered over the selected background.
+5. Clicking Apply presents the prompt \"Where would you like to apply this background?\" with all four choices: \"Only this chat\", \"All individual chats\", \"All group chats\", and \"All chats (individual and group)\".
+6. Selecting any scope option correctly applies the background to the designated conversation(s) immediately.
+7. Chat background changes are strictly local to the user and do not affect the conversation views of remote chat participants.
+8. Custom chat background preferences persist reliably across browser restarts and page reloads.
+9. Chat text, timestamps, and message bubbles remain legible across all supported background themes.
+10. Background customisation and viewport-specific message interactions function seamlessly across Mobile, Tablet, Android, and Desktop platforms without impacting existing calling, messaging, or Mesta Peek features.
 
 ## 7. Out of Scope (Current Release)
-1. Virtual background replacement and live blur effects for video feeds.
-2. Cloud call recording and server-side transcription.
-3. Multiparty screen sharing simultaneously by multiple participants in a single call.
-4. Hardware-level screenshot blocking on unsupported browser operating systems.
-5. Scheduled call calendars and recurring meeting invites.
+1. Animated GIF or live video stream chat backgrounds.
+2. AI-generated custom chat background generators.
+3. Per-message bubble color and font customization.
+4. Shared or synchronized chat wallpapers between conversation participants.
+5. Automatic scheduled wallpaper switching based on time of day.

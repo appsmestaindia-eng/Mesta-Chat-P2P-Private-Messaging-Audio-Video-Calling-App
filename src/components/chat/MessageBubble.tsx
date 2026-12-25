@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useIsDesktop } from '@/hooks/useIsDesktop';
 import { emojiOnly, shouldAnimate } from '@/lib/emoji';
 import { ANIMATION_CLASS, animationForEmoji } from '@/lib/emojiAnimation';
 import { detectLinks } from '@/lib/linkify';
@@ -157,6 +158,10 @@ export function MessageBubble({
   onJumpToReply,
 }: MessageBubbleProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  // The three-dot trigger is a desktop affordance. Mobile and tablet reach the
+  // same menu by long-press, so the button collapses to a zero-size anchor
+  // instead of unmounting — the DropdownMenu still needs it to position itself.
+  const isDesktop = useIsDesktop();
   const [interactionsDisabled, setInteractionsDisabled] = useState(false);
   const [dragX, setDragX] = useState(0);
   const [dragging, setDragging] = useState(false);
@@ -592,9 +597,15 @@ export function MessageBubble({
           <button
             type="button"
             aria-label="Message actions"
+            aria-hidden={!isDesktop}
+            tabIndex={isDesktop ? 0 : -1}
             className={cn(
-              'mb-1 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground md:h-8 md:w-8',
-              menuOpen ? 'opacity-100' : 'opacity-100 md:opacity-0 md:group-hover:opacity-100',
+              'flex shrink-0 items-center justify-center rounded-full text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground',
+              isDesktop
+                ? menuOpen
+                  ? 'mb-1 h-8 w-8 opacity-100'
+                  : 'mb-1 h-8 w-8 md:opacity-0 md:group-hover:opacity-100'
+                : 'pointer-events-none h-0 w-0 overflow-hidden opacity-0',
             )}
           >
             <MoreHorizontal className="h-4 w-4" />
