@@ -132,4 +132,13 @@ public class PushHandlerTest {
             "senderId", "other", "title", "Asha", "body", "shared a new Movement."));
         assertNotNull(shown("event:e3"));
     }
+
+    /** Not a check: signs an emulator in as a test id so a real push can be sent to it. */
+    @Test
+    public void linkTestId() throws Exception {
+        String id = InstrumentationRegistry.getArguments().getString("pushUser");
+        if (id == null) return;
+        new MestaBridge(context).setPushUser(id);
+        Thread.sleep(15_000);
+    }
 }
