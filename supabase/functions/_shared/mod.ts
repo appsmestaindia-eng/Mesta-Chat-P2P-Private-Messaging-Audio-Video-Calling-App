@@ -55,7 +55,7 @@ export function passwordProblem(password: string): string | null {
 type DeliveryResult = { delivery: 'email' | 'failed'; warning?: string };
 
 /**
- * Delivers a one-time code through the platform Resend connection using the
+ * Delivers a one-time code through Resend using the
  * branded Mesta Chat template. When no verified sender is configured the code
  * is returned to the caller so the flow stays testable without a provider.
  */
@@ -75,7 +75,7 @@ export async function deliverCode(
 
   const { html, text } = renderAuthCodeEmail({ heading, intro, code, expiresMinutes: 5 });
 
-  const result = await callResend('https://app-gi2b7lvxf7cx-api-connect-resend-send-email.gateway.appmedo.com/', {
+  const result = await callResend('send-email', {
     from: `${brand.name} <${brand.sender}>`,
     to: [email],
     subject,

@@ -19,12 +19,8 @@
 
 name: Deploy to Supabase
 
+# Manual until the new backend has passed its phone test.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "supabase/**"
-      - ".github/workflows/deploy-supabase.yml"
   workflow_dispatch:
 
 permissions:
@@ -35,7 +31,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SUPABASE_PROJECT_REF: pvpgocyxkflhfmpjxkbz
+  SUPABASE_PROJECT_REF: cfzvlsiouxajidyomvrh
 
 jobs:
   deploy:
@@ -48,7 +44,7 @@ jobs:
       - name: Install Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: ${{ env.SUPABASE_CLI_VERSION }}
+          version: latest
 
       - name: Verify the target project
         run: |
@@ -151,6 +147,9 @@ jobs:
           for dir in supabase/functions/*/; do
             fn=$(basename "$dir")
             [ "$fn" = "_shared" ] && continue
+            # One-off database patches. The schema now contains them, and they
+            # would let anyone re-run SQL without signing in.
+            case "$fn" in apply-*) continue;; esac
             echo "::group::Deploying $fn"
             if supabase functions deploy "$fn" --project-ref "$SUPABASE_PROJECT_REF"; then
               echo "ok: $fn"

@@ -12,12 +12,12 @@ const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: jsonHeaders });
 
 const actions = {
-  status: { url: "https://app-gi2b7lvxf7cx-api-connect-resend-list-domains.gateway.appmedo.com/", callers: "authenticated" },
-  send_test: { url: "https://app-gi2b7lvxf7cx-api-connect-resend-send-email.gateway.appmedo.com/", callers: "authenticated" },
-  send_template: { url: "https://app-gi2b7lvxf7cx-api-connect-resend-send-email.gateway.appmedo.com/", callers: "authenticated" },
-  list_logs: { url: "", callers: "authenticated" },
-  get_templates: { url: "", callers: "authenticated" },
-  save_template: { url: "", callers: "authenticated" },
+  status: { callers: "authenticated" },
+  send_test: { callers: "authenticated" },
+  send_template: { callers: "authenticated" },
+  list_logs: { callers: "authenticated" },
+  get_templates: { callers: "authenticated" },
+  save_template: { callers: "authenticated" },
 } as const;
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
   if (!isSuperAdmin) return jsonResponse({ error: { code: "FORBIDDEN" } }, 403);
 
   if (action === "status") {
-    const result = await callResend(entry.url, {});
+    const result = await callResend("list-domains", {});
     if (!result.ok) {
       return jsonResponse({
         connected: result.code !== "CONNECTION_REQUIRED",
@@ -190,7 +190,7 @@ Deno.serve(async (req) => {
 
   const outgoing = { from: SENDER, to: [recipient], subject, html, text };
   const result = SENDER
-    ? await callResend(entry.url, outgoing)
+    ? await callResend("send-email", outgoing)
     : ({ ok: false, status: 503, code: "SENDER_NOT_CONFIGURED", reason: null } as const);
 
   const status = result.ok ? "sent" : result.code === "SENDER_NOT_CONFIGURED" || result.code === "CONNECTION_REQUIRED"

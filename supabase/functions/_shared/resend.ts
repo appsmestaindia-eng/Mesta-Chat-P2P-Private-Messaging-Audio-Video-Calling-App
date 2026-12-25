@@ -1,4 +1,4 @@
-// Steps 4-6 of the Resend Edge Function boundary. Returns { ok: true, data } or
+// Calls Resend directly with the project's own RESEND_API_KEY. Returns { ok: true, data } or
 // { ok: false, status, code, reason }; upstream detail goes to the server log only.
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -31,56 +31,66 @@ async function readLimited(response: Response): Promise<string | null> {
   return new TextDecoder().decode(bytes);
 }
 
-export async function callResend(url: string, args: Record<string, unknown>): Promise<ResendResult> {
-  const gatewayJwt = Deno.env.get("INTEGRATIONS_API_KEY");
-  const connection = Deno.env.get("MEDO_CONNECT_RESEND");
-  if (!gatewayJwt || !connection) {
-    return { ok: false, status: 503, code: "CONNECTION_REQUIRED", reason: null };
-  }
-  const body = JSON.stringify({ connected_account_id: connection, arguments: args });
-  if (new TextEncoder().encode(body).byteLength > MAX_REQUEST_BYTES) {
+type ResendAction = "send-email" | "list-domains";
+
+const ENDPOINTS: Record<ResendAction, { url: string; method: "GET" | "POST" }> = {
+  "send-email": { url: "https://api.resend.com/emails", method: "POST" },
+  "list-domains": { url: "https://api.resend.com/domains", method: "GET" },
+};
+
+export async function callResend(
+  action: ResendAction,
+  args: Record<string, unknown>,
+): Promise<ResendResult> {
+  const apiKey = (Deno.env.get("RESEND_API_KEY") ?? "").trim();
+  if (!apiKey) return { ok: false, status: 503, code: "CONNECTION_REQUIRED", reason: null };
+
+  const { url, method } = ENDPOINTS[action];
+  const body = method === "POST" ? JSON.stringify(args) : undefined;
+  if (body && new TextEncoder().encode(body).byteLength > MAX_REQUEST_BYTES) {
     return { ok: false, status: 413, code: "REQUEST_TOO_LARGE", reason: null };
   }
+
   let response: Response;
   try {
     response = await fetch(url, {
-      method: "POST",
+      method,
       redirect: "error",
-      headers: { "Content-Type": "application/json", "X-Gateway-Authorization": `Bearer ${gatewayJwt}` },
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
       body,
     });
   } catch {
-    console.error(JSON.stringify({ connectFailure: { status: null } }));
+    console.error(JSON.stringify({ resendFailure: { status: null } }));
     return { ok: false, status: 502, code: "PROVIDER_ERROR", reason: null };
   }
-  if (!response.ok) {
-    await response.body?.cancel();
-    console.error(JSON.stringify({ connectFailure: { status: response.status } }));
-    return { ok: false, status: response.status === 429 ? 429 : 502, code: "PROVIDER_ERROR", reason: null };
-  }
+
   const text = await readLimited(response);
   let result: any = null;
   try {
-    result = text === null ? null : JSON.parse(text);
+    result = text ? JSON.parse(text) : null;
   } catch {
     result = null;
   }
-  if (!result || typeof result !== "object" || Array.isArray(result)
-      || typeof result.successful !== "boolean") {
+  if (!response.ok) {
+    // Resend names the problem without echoing the key.
+    console.error(JSON.stringify({ resendFailure: {
+      status: response.status,
+      name: typeof result?.name === "string" ? result.name : null,
+      detail: typeof result?.message === "string" ? result.message.slice(0, 200) : null,
+    } }));
+    return {
+      ok: false,
+      status: response.status === 429 ? 429 : 502,
+      code: "PROVIDER_ERROR",
+      reason: response.status === 422 ? "INVALID_ARGUMENTS" : "PROVIDER_ERROR",
+    };
+  }
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
     return { ok: false, status: 502, code: "PROVIDER_INVALID_RESPONSE", reason: null };
   }
-  if (!result.successful) {
-    const failure = (result.error && typeof result.error === "object" ? result.error : {}) as
-      { code?: unknown; reason?: unknown; detail?: unknown };
-    const reason = failure.reason === "INVALID_ARGUMENTS" ? "INVALID_ARGUMENTS" : "PROVIDER_ERROR";
-    console.error(JSON.stringify({ connectFailure: {
-      code: typeof failure.code === "string" ? failure.code : null,
-      reason,
-      detail: typeof failure.detail === "string" ? failure.detail : null,
-      contentTrust: "untrusted_provider_content",
-    } }));
-    return { ok: false, status: 502, code: "PROVIDER_ERROR", reason };
+  // The domain list arrives as { data: [...] }; callers read `domains`.
+  if (action === "list-domains") {
+    return { ok: true, data: { domains: Array.isArray(result.data) ? result.data : [] } };
   }
-  const data = result.data && typeof result.data === "object" && !Array.isArray(result.data) ? result.data : {};
-  return { ok: true, data };
+  return { ok: true, data: result };
 }

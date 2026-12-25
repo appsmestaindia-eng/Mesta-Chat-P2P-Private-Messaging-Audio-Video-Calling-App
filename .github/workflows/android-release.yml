@@ -93,6 +93,7 @@ jobs:
           "$TOOLS/aapt2" dump badging "$APK" > badging.txt
           grep -E "^package|application-label:" badging.txt
           grep "targetSdkVersion:'36'" badging.txt
+          grep "ACCESS_FINE_LOCATION" badging.txt
           "$TOOLS/aapt2" dump xmltree --file AndroidManifest.xml "$APK" > manifest.txt
           grep "MestaPushExtension" manifest.txt
           unzip -l "$APK" | grep -E "\\.so$" || echo "No native libraries (16 KB page rule does not apply)"

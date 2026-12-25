@@ -2,7 +2,14 @@ import { supabase } from '@/db/supabase';
 import { db } from '@/services/db';
 import type { Json } from '@/types/database.types';
 import * as C from './crypto';
-import { clearDeviceIdentity, loadDeviceIdentity, saveDeviceIdentity, type DeviceIdentity } from './keyStore';
+import {
+  archiveOldIdentity,
+  clearDeviceIdentity,
+  loadArchivedIdentity,
+  loadDeviceIdentity,
+  saveDeviceIdentity,
+  type DeviceIdentity,
+} from './keyStore';
 
 let identity: DeviceIdentity | null = null;
 const keyCache = new Map<string, CryptoKey>();
@@ -28,8 +35,13 @@ export async function ensureDevice(userId: string): Promise<DeviceIdentity> {
 
   let stored = await loadDeviceIdentity();
   if (stored && stored.userId !== userId) {
+    await archiveOldIdentity(stored);
     await clearDeviceIdentity();
     stored = null;
+  }
+  if (!stored) {
+    stored = await loadArchivedIdentity(userId);
+    if (stored) await saveDeviceIdentity(stored);
   }
 
   if (!stored) {
