@@ -199,7 +199,7 @@ export function CallOverlay() {
   }
 
   return (
-    <div className="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden bg-call text-call-foreground">
+    <div className="fixed inset-0 z-[110] h-[100dvh] w-full overflow-hidden bg-call text-call-foreground">
       {/* Background video stage layer */}
       <div className="absolute inset-0 z-0">
         {showStage ? (

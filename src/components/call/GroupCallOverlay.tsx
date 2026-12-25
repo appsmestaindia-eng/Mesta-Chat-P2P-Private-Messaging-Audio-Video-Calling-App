@@ -378,7 +378,7 @@ export default function GroupCallOverlay() {
 
   if (phase === 'ended') {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-background p-6">
+      <div className="fixed inset-0 z-[110] flex items-center justify-center bg-background p-6">
         <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 text-center shadow-lg">
           <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-muted">
             <PhoneOff className="h-6 w-6 text-muted-foreground" />
@@ -534,7 +534,7 @@ export default function GroupCallOverlay() {
       : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex h-[100dvh] w-full flex-col bg-background">
+    <div className="fixed inset-0 z-[110] flex h-[100dvh] w-full flex-col bg-background">
       <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2.5 md:px-5 md:py-3">
         <Users className="h-4 w-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
