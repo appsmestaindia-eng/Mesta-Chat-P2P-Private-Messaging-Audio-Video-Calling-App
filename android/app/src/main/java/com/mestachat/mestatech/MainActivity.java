@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.app.PictureInPictureParams;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -18,12 +19,20 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Rational;
+import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.util.HashMap;
 import java.util.Map;
@@ -35,6 +44,7 @@ public class MainActivity extends BridgeActivity {
     private static volatile String openChat = "";
     private static volatile boolean returnToBack;
     private static volatile boolean callActive;
+    private static volatile String insetsJson = "{}";
     private boolean choosingScreen;
     /** Screenshot holds from the page: secret chats and profile views. */
     public static class SecureBridge {
@@ -69,6 +79,7 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         instance = this;
         NotificationChannels.create(this);
+        drawEdgeToEdge();
 
         // An interface is only visible to pages loaded after it is added.
         WebView webView = getBridge().getWebView();
@@ -108,6 +119,82 @@ public class MainActivity extends BridgeActivity {
                 Uri.parse("package:" + getPackageName()))))
             .setNegativeButton("Not now", null)
             .show();
+    }
+
+    /**
+     * The page fills the whole screen on every Android version. It keeps its
+     * own content clear of the bars, and shrinks while the keyboard is open.
+     */
+    private void drawEdgeToEdge() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            // Android 7 and older cannot draw dark navigation icons.
+            getWindow().setNavigationBarColor(
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? Color.TRANSPARENT : Color.BLACK);
+        }
+        setDarkTheme((getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES);
+        View root = findViewById(android.R.id.content);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            Insets bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            int keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            view.setPadding(0, 0, 0, keyboard);
+            float density = getResources().getDisplayMetrics().density;
+            insetsJson = "{\"top\":" + Math.round(bars.top / density)
+                + ",\"bottom\":" + (keyboard > 0 ? 0 : Math.round(bars.bottom / density))
+                + ",\"left\":" + Math.round(bars.left / density)
+                + ",\"right\":" + Math.round(bars.right / density) + "}";
+            emit("mesta:native-ready-insets");
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
+    static String insetsJson() {
+        return insetsJson;
+    }
+
+    /** Matches the bar icons and window colour to the theme chosen in the app. */
+    static void setDarkTheme(boolean dark) {
+        MainActivity activity = instance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            int color = dark ? Color.rgb(15, 15, 15) : Color.rgb(250, 250, 250);
+            activity.getWindow().getDecorView().setBackgroundColor(color);
+            if (activity.getBridge() != null) activity.getBridge().getWebView().setBackgroundColor(color);
+            WindowInsetsControllerCompat bars =
+                WindowCompat.getInsetsController(activity.getWindow(), activity.getWindow().getDecorView());
+            bars.setAppearanceLightStatusBars(!dark);
+            bars.setAppearanceLightNavigationBars(!dark);
+        });
+    }
+
+    static void showBiometric() {
+        MainActivity activity = instance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            BiometricPrompt prompt = new BiometricPrompt(activity, ContextCompat.getMainExecutor(activity),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        emit("mesta:biometric-ok");
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int code, CharSequence message) {
+                        emit("mesta:biometric-failed");
+                    }
+                });
+            prompt.authenticate(new BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock Mesta Chat")
+                .setSubtitle("Use your fingerprint or face")
+                .setNegativeButtonText("Use PIN")
+                .setConfirmationRequired(false)
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                .build());
+        });
     }
 
     static boolean hasPage() {
@@ -218,7 +305,7 @@ public class MainActivity extends BridgeActivity {
             choosingScreen = false;
             updateAutoPip();
         }
-        MestaMessagingService.stopAllRinging(this);
+        PushHandler.stopAllRinging(this);
         emit("mesta:native-action");
     }
 

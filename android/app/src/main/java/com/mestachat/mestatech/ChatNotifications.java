@@ -51,13 +51,17 @@ final class ChatNotifications {
             String sender = value(data, "senderName");
             if (sender.isEmpty() || "true".equals(data.get("redacted"))) sender = value(data, "title");
             String text = value(data, "messagePreview");
+            if (text.isEmpty()) text = value(data, "bodyPreview");
             if (text.isEmpty()) text = value(data, "body");
+            String group = value(data, "chatTitle");
+            if (group.isEmpty()) group = value(data, "groupName");
+            if (group.isEmpty()) group = value(data, "title");
             messages.put(new JSONObject().put("sender", sender).put("text", text)
                 .put("time", System.currentTimeMillis()));
             while (messages.length() > HISTORY) messages.remove(0);
             chat.put("messages", messages)
                 .put("group", "true".equals(data.get("isGroupChat")) && !"true".equals(data.get("redacted")))
-                .put("title", value(data, "chatTitle"))
+                .put("title", group)
                 .put("private", "false".equals(data.get("showPreview")))
                 .put("redacted", "true".equals(data.get("redacted")))
                 .put("url", value(data, "url"));

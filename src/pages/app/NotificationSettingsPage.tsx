@@ -74,7 +74,7 @@ const DEFAULT_PREFERENCES: NotificationPreferences = {
   sound_enabled: true,
   vibration_enabled: true,
   preview_enabled: true,
-  hide_content_on_lock_screen: true,
+  hide_content_on_lock_screen: false,
   quiet_hours_enabled: false,
   quiet_hours_start: '22:00',
   quiet_hours_end: '07:00',
@@ -978,18 +978,13 @@ export default function NotificationSettingsPage() {
                   </div>
                   <SwitchRow
                     title="Hide content on lock screen"
-                    description="Message content is never sent to push services — Mesta messages are end-to-end encrypted, so only a generic alert can be shown. Keep this on to hide even the sender on a locked screen."
+                    description="Off: notifications show who wrote and a short preview, which passes through the notification service. On: they only say “New message”."
                     icon={Lock}
                     checked={prefs.hide_content_on_lock_screen}
                     onCheckedChange={(value) =>
                       void updatePreference({ hide_content_on_lock_screen: value })
                     }
                     disabled={savingKey === 'hide_content_on_lock_screen'}
-                    badge={
-                      <Badge variant="secondary" className="px-1.5 py-0 text-[10px] font-medium">
-                        Recommended
-                      </Badge>
-                    }
                   />
                 </div>
               )}

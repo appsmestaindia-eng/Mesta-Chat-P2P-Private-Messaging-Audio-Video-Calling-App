@@ -22,7 +22,13 @@ import {
   markSessionUnlocked,
   subscribeToRemoteLock,
 } from '@/lib/appLockSession';
-import { deviceAuthSupported, hasDeviceAuth, verifyDeviceAuth } from '@/lib/deviceAuth';
+import {
+  deviceAuthSupported,
+  hasDeviceAuth,
+  isBiometricPromptOpen,
+  nativeBiometricAvailable,
+  verifyDeviceAuth,
+} from '@/lib/deviceAuth';
 
 /**
  * Wraps the whole route tree. While locked it renders the lock screen and
@@ -96,12 +102,30 @@ export function AppLockGate({ children }: { children: ReactNode }) {
     void deviceAuthSupported().then(setBioReady);
   }, [locked, user]);
 
+  // In the Android app the fingerprint prompt opens by itself, once per lock.
+  // Cancelling it leaves the PIN field and the button below.
+  useEffect(() => {
+    if (!user || !locked || !bioReady || blockedUntil || !nativeBiometricAvailable()) return;
+    let asked = false;
+    const ask = () => {
+      if (asked || document.visibilityState !== 'visible') return;
+      asked = true;
+      void verifyDeviceAuth(user.id).then((ok) => {
+        if (ok) unlock();
+      });
+    };
+    ask();
+    document.addEventListener('visibilitychange', ask);
+    return () => document.removeEventListener('visibilitychange', ask);
+  }, [user, locked, bioReady, blockedUntil, unlock]);
+
   // Lifecycle: visibility, pagehide/pageshow (including bfcache restores) and
   // the Page Lifecycle freeze event.
   useEffect(() => {
     if (!user) return;
 
     const onVisibility = () => {
+      if (isBiometricPromptOpen()) return;
       const current = readLock(user.id);
       if (!current.enabled || !current.pinHash) return;
       if (document.visibilityState === 'hidden') {

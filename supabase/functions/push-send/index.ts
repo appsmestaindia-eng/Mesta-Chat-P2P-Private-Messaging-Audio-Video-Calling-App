@@ -1,12 +1,6 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 import { loadOneSignalConfig, sendOneSignal } from '../_shared/onesignal.ts';
-import {
-  buildFcmMessage,
-  channelForCategory,
-  isDeadToken,
-  parseServiceAccount,
-} from '../_shared/fcm.ts';
 import { minutesInZone } from '../_shared/time.ts';
 
 const corsHeaders = {
@@ -55,8 +49,6 @@ type Category =
   | 'story_like'
   | 'call'
   | 'call_end'
-  | 'group_call'
-  | 'group_call_end'
   | 'conversation_read'
   | 'invite'
   | 'ping'
@@ -237,6 +229,7 @@ Deno.serve(async (req) => {
   // The person the notification is *about*. A client may only ever speak for
   // itself; the database names the actor explicitly.
   let actorId: string | null = caller?.id ?? body.actor_id ?? null;
+  let actorAvatar = await avatarOf(actorId);
 
   // Read sync. When a user opens a conversation or marks it read, their other
   // devices clear the badge. This carries no message content by design.
@@ -244,86 +237,20 @@ Deno.serve(async (req) => {
     if (!caller) return json({ error: 'Unauthorized' }, 401);
     const chatId = body.conversation_id ?? body.chatId ?? null;
     if (!chatId) return json({ error: 'conversation_id is required' }, 400);
-    const { data: ownTokens } = await admin
-      .from('fcm_tokens')
-      .select('id, token')
-      .eq('user_id', caller.id)
-      .is('revoked_at', null);
-    if (!ownTokens?.length) return json({ ok: true, delivered: 0 });
-    const readConfig = await loadFcmConfig(admin);
-    let readDelivered = 0;
-    for (const row of ownTokens) {
-      const message = buildFcmMessage({
-        token: row.token,
-        title: '',
-        body: '',
-        data: { type: 'conversation_read', chatId, recipientId: caller.id },
-        channelId: 'mesta_messages',
-        priority: 'high',
-        ttlSeconds: 3600,
-        tag: `read:${chatId}`,
-        visibility: 'private',
-        sound: 'default',
-      });
-      const result = await sendFcm(readConfig, message);
-      if (result.ok) readDelivered += 1;
-      else if (isDeadToken(result.status, result.body)) {
-        await admin
-          .from('fcm_tokens')
-          .update({ revoked_at: new Date().toISOString() })
-          .eq('id', row.id);
-      }
-    }
-    return json({ ok: true, delivered: readDelivered });
-  }
-
-  // A finished group call only has to stop the phones that are still ringing.
-  if (category === 'group_call_end') {
-    const endedId = body.call_id ?? body.callId ?? null;
-    if (!serverDispatch) return json({ error: 'Unauthorized' }, 401);
-    if (!endedId) return json({ error: 'call_id is required' }, 400);
-    const { data: gc } = await admin
-      .from('group_calls')
-      .select('id, conversation_id, status')
-      .eq('id', endedId)
-      .maybeSingle();
-    if (!gc || gc.status === 'active') return json({ ok: true, skipped: 'call-active' });
-    const { data: members } = await admin
-      .from('conversation_members')
-      .select('user_id')
-      .eq('conversation_id', gc.conversation_id);
-    const ids = (members ?? []).map((m) => m.user_id);
-    const config = await loadFcmConfig(admin);
-    if (!config || !ids.length) return json({ ok: true, delivered: 0 });
-    const { data: tokens } = await admin
-      .from('fcm_tokens')
-      .select('id, token, user_id')
-      .in('user_id', ids)
-      .is('revoked_at', null);
-    let stopped = 0;
-    for (const row of tokens ?? []) {
-      const result = await sendFcm(
-        config,
-        buildFcmMessage({
-          token: row.token,
-          title: '',
-          body: '',
-          data: {
-            type: 'call_ended',
-            callId: gc.id,
-            groupCallId: gc.id,
-            chatId: gc.conversation_id,
-            recipientId: row.user_id,
-          },
-          channelId: 'mesta_calls',
-          priority: 'high',
-          ttlSeconds: 60,
-          visibility: 'private',
-        }),
-      );
-      if (result.ok) stopped += 1;
-    }
-    return json({ ok: true, delivered: stopped });
+    // Read sync carries no content, so it is a silent data-only push to the
+    // user's own devices. OneSignal targets the user, not a token.
+    const readConfig = await loadOneSignalConfig(admin);
+    if (!readConfig) return json({ ok: true, delivered: 0, reason: 'onesignal_not_configured' });
+    const readResult = await sendOneSignal(readConfig, {
+      externalId: caller.id,
+      headings: '',
+      contents: '',
+      data: { type: 'conversation_read', chatId, recipientId: caller.id },
+      androidChannelId: 'mesta_chat_messages_v4',
+      ttlSeconds: 3600,
+      collapseId: `read:${chatId}`,
+    });
+    return json({ ok: true, delivered: readResult.ok ? 1 : 0 });
   }
 
   const { data: keys } = await admin
@@ -378,15 +305,8 @@ Deno.serve(async (req) => {
   // "Group: Sender: Message" without parsing the title.
   let pushGroupName = '';
   let pushMediaType = 'text';
-  // The message text on its own (no sender prefix), and the group's name.
-  let messagePreview = '';
-  let chatTitle = '';
-  // Set for text messages so the transient plaintext is wiped after dispatch.
+  // Set while a message still holds its plaintext preview; wiped after sending.
   let previewMessageId: string | null = null;
-  const clearPreview = async () => {
-    if (!previewMessageId) return;
-    await admin.from('messages').update({ preview_text: null }).eq('id', previewMessageId);
-  };
 
   if (body.message_id) {
     const { data: msg } = await admin
@@ -451,20 +371,17 @@ Deno.serve(async (req) => {
       ),
     ];
 
-    previewMessageId = msg.preview_text != null ? msg.id : null;
     if (recipients.length === 0) {
-      await clearPreview();
       return json({ ok: true, skipped: 'secret-chat' });
     }
 
-    // The database trigger sends no actor, so blocks, contact mutes and the
-    // sender's picture would otherwise be lost on that path.
+    // The database trigger names no actor, so the sender comes from the message.
     actorId = msg.sender_id;
-    messagePreview = plainPreview || described.phrase;
-    chatTitle = isGroup ? conv?.title || 'Group' : '';
+    actorAvatar = await avatarOf(actorId);
     conversationId = conv?.id ?? null;
     isGroupChat = isGroup;
     messageId = msg.id;
+    previewMessageId = msg.preview_text != null ? msg.id : null;
     msgType = String(msg.msg_type);
     eventKey = `msg:${msg.id}`;
     pushGroupName = isGroup ? conv?.title?.trim() || 'Group' : '';
@@ -522,6 +439,7 @@ Deno.serve(async (req) => {
     const isGroupCall = !callRow.callee_id;
     // A call with no callee is a group call, so the chat is a group chat.
     isGroupChat = isGroupCall;
+    pushSenderName = callerName;
     conversationId = callRow.conversation_id;
     eventKey = `call:${callRow.id}`;
 
@@ -585,6 +503,8 @@ Deno.serve(async (req) => {
 
     const groupTitle = groupConv?.title?.trim() || 'your group';
     const callerName = await nameOf(gc.created_by);
+    pushSenderName = callerName;
+    pushGroupName = groupTitle;
     const isVideo = gc.call_type === 'video';
 
     conversationId = gc.conversation_id;
@@ -623,9 +543,10 @@ Deno.serve(async (req) => {
 
     if (callRow.status === 'missed') {
       missedCall = true;
-      // Whoever noticed the timeout, the call belongs to the caller. Without
-      // this the callee's own cleanup hid their missed-call alert.
+      // The call belongs to the caller, whoever noticed the timeout. Otherwise
+      // the callee's own cleanup hides their missed-call alert.
       actorId = callRow.initiator_id;
+      actorAvatar = await avatarOf(actorId);
       // A missed call is a real notification for the person who did not answer.
       recipients = callRow.callee_id ? [callRow.callee_id] : [];
       eventKey = `call:${callRow.id}:missed`;
@@ -663,7 +584,10 @@ Deno.serve(async (req) => {
 
     const actorName = await nameOf(actorId);
 
+    pushSenderName = actorName;
     if (category === 'movement') {
+      // Whoever triggered this, the author is never told about their own post.
+      actorId = story.user_id;
       // A new Movement goes to the author's contacts, never back to the author.
       const { data: mine } = await admin
         .from('conversation_members')
@@ -676,7 +600,7 @@ Deno.serve(async (req) => {
         .select('user_id')
         .in('conversation_id', convIds)
         .neq('user_id', story.user_id);
-      recipients = Array.from(new Set((peers ?? []).map((p) => p.user_id)));      actorId = story.user_id;      pushSenderName = actorName;
+      recipients = Array.from(new Set((peers ?? []).map((p) => p.user_id)));
       eventKey = `story:${story.id}:new`;
       copy = {
         pref: 'movements',
@@ -811,7 +735,6 @@ Deno.serve(async (req) => {
   }
 
   const now = new Date();
-  const actorAvatar = await avatarOf(actorId);
   const summary = { sent: 0, skipped: 0, failed: 0, dismissed: 0 };
   // A `test` probe has no delivery row to record the provider's answer in, so
   // the answer is returned to the caller instead. Never populated for real
@@ -950,7 +873,7 @@ Deno.serve(async (req) => {
         }
       }
       const nowMinutes = minutesInZone(now, prefs.timezone);
-      if (prefs.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
+      if (prefs?.dnd_enabled && inWindow(nowMinutes, prefs.dnd_start, prefs.dnd_end)) {
         await skip('do_not_disturb');
         continue;
       }
@@ -1051,7 +974,7 @@ Deno.serve(async (req) => {
       await admin
         .from('notification_deliveries')
         .update({ event_id: eventRow.id })
-        .eq('id', claim?.id ?? '');
+        .eq('id', claim.id);
     }
 
     const { data: subs } = await admin
@@ -1064,19 +987,9 @@ Deno.serve(async (req) => {
     // must not be counted as having no device.
     const { data: fcmTokens } = await admin
       .from('fcm_tokens')
-      .select('id, token, device_id')
+      .select('id, token')
       .eq('user_id', userId)
-      .is('revoked_at', null)
-      .order('last_seen_at', { ascending: false });
-
-    // One push per phone: a rotated token can leave an older row behind.
-    const seenDevices = new Set<string>();
-    const deviceTokens = (fcmTokens ?? []).filter((row) => {
-      if (!row.device_id) return true;
-      if (seenDevices.has(row.device_id)) return false;
-      seenDevices.add(row.device_id);
-      return true;
-    });
+      .is('revoked_at', null);
 
     // OneSignal targets the user through `external_id`, so a device that never
     // wrote an `fcm_tokens` row is still reachable. Only treat the recipient as
@@ -1087,7 +1000,7 @@ Deno.serve(async (req) => {
         await admin
           .from('notification_deliveries')
           .update({ status: 'skipped', reason: 'no_subscription' })
-          .eq('id', claim?.id ?? '');
+          .eq('id', claim.id);
       }
       summary.skipped += 1;
       continue;
@@ -1124,8 +1037,60 @@ Deno.serve(async (req) => {
     let delivered = 0;
     let lastError: string | null = null;
 
-    // One notification per message: the app token is tried first, and Web Push is
-    // used only when no app push was accepted (no token, FCM disabled or failing).
+    // One notification per message. If the account has a live app token, the
+    // Android app already draws the alert — sending the browser subscription as
+    // well produced a second "chat.mesta.in" banner in Chrome for the same
+    // message. Web Push is now the fallback for accounts with no app token.
+    const hasAppToken = Boolean(fcmTokens?.length);
+
+    for (const sub of hasAppToken ? [] : (subs ?? [])) {
+      let attempt = 0;
+      while (attempt < 3) {
+        attempt += 1;
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+            payload,
+            {
+              // 'high' tells FCM to wake the device immediately instead of
+              // batching until the next Doze maintenance window. That batching
+              // is why a locked phone only saw the alert after the drawer was
+              // pulled down.
+              urgency: 'high',
+              TTL: 3600,
+            },
+          );
+          delivered += 1;
+          lastError = null;
+          await admin
+            .from('push_subscriptions')
+            .update({ last_seen_at: new Date().toISOString() })
+            .eq('id', sub.id);
+          break;
+        } catch (err) {
+          const status = (err as { statusCode?: number }).statusCode;
+          // A 403 from FCM almost always means the VAPID private key does not
+          // match the public key the browser subscribed with. The raw message
+          // ("Received unexpected response code") hides that, so name it.
+          lastError =
+            status === 403
+              ? '403: VAPID signature rejected — vapid_private_key does not match the vapid_public_key this subscription was created with.'
+              : `${status ?? 'ERR'}: ${err instanceof Error ? err.message : String(err)}`;
+          if (status === 404 || status === 410) {
+            await admin
+              .from('push_subscriptions')
+              .update({ revoked_at: new Date().toISOString() })
+              .eq('id', sub.id);
+            break;
+          }
+          if ((status === 429 || (status && status >= 500)) && attempt < 3) {
+            await sleep(300 * attempt);
+            continue;
+          }
+          break;
+        }
+      }
+    }
 
     // OneSignal fan-out. Same title, body and redaction decision as Web Push —
     // the privacy rule is applied once, before either transport is touched.
@@ -1153,7 +1118,7 @@ Deno.serve(async (req) => {
       // `data` payload keeps the bare preview because the Android client
       // composes its own banner from senderName + bodyPreview.
       const contents = showPreview
-        ? isGroupChat && pushSenderName
+        ? isGroupChat && pushSenderName && !isCall
           ? `${pushSenderName}: ${body}`
           : body
         : 'New message';
@@ -1266,265 +1231,32 @@ Deno.serve(async (req) => {
       } else {
         lastError = `OneSignal ${result.status}: ${result.body}`;
         if (category === 'test') probeError = lastError;
-    }    // FCM fan-out. Same title, body and redaction decision as Web Push — the
-    // privacy rule is applied once, before either transport is touched.
-    if (delivered === 0 && fcmTokens?.length) {
-      const config = await loadFcmConfig(admin);
-      if (config) {
-        const channelId = channelForCategory(copy.pref);
-        const isCall = channelId === 'mesta_calls';
-        // Every value must be a string: FCM rejects a data payload containing
-        // numbers or booleans, and the app reads these keys verbatim.
-        const pushType =
-          category === 'call_end'
-            ? missedCall
-              ? 'missed_call'
-              : 'call_ended'
-            : isCall
-              ? 'call'
-              : 'message';
-        const isVideoCall = copy.pref === 'video_calls';
-        let data: Record<string, string>;
-
-        if (pushType === 'call_ended') {
-          // Minimal stop signal. The app only needs to know which call to
-          // dismiss, so nothing else is attached.
-          data = {
-            type: 'call_ended',
-            status: 'ended',
-            callId: callId ?? '',
-            chatId: conversationId ?? '',
-            recipientId: userId,
-            callerName: title,
-            callerAvatar: actorAvatar ?? '',
-            callType: isVideoCall ? 'video' : 'audio',
-            isGroupChat: isGroupChat ? 'true' : 'false',
-          };
-          if (groupCallId) {
-            data.groupCallId = groupCallId;
-            data.isGroup = 'true';
-          }
-        } else if (pushType === 'missed_call') {
-          data = {
-            type: 'missed_call',
-            callId: callId ?? '',
-            chatId: conversationId ?? '',
-            title,
-            body,
-            url: copy.url,
-            recipientId: userId,
-          };
-        } else if (pushType === 'call') {
-          data = {
-            type: 'call',
-            callId: callId ?? '',
-            chatId: conversationId ?? '',
-            callerName: title,
-            callerAvatar: actorAvatar ?? '',
-            callType: isVideoCall ? 'video' : 'audio',
-            title,
-            body: isGroupChat
-              ? isVideoCall
-                ? 'Incoming group video call'
-                : 'Incoming group voice call'
-              : isVideoCall
-                ? 'Incoming video call'
-                : 'Incoming voice call',
-            callerId: actorId ?? '',
-            senderId: actorId ?? '',
-            senderName: pushSenderName,
-            recipientId: userId,
-            isGroup: isGroupChat ? 'true' : 'false',
-            isGroupChat: isGroupChat ? 'true' : 'false',
-          };
-          // Only a group call has a group call id. A 1:1 call must not carry the
-          // key at all, or the app treats it as a group call.
-          if (groupCallId) data.groupCallId = groupCallId;
-        } else {
-          data = {
-            type: 'message',
-            chatId: conversationId ?? '',
-            title,
-            body,
-            // The app renders its own banner, so it needs the sender name and a
-            // preview string as separate keys rather than parsing the title.
-            senderName: pushSenderName,
-            bodyPreview: body,
-            chatTitle: redacted ? '' : chatTitle,
-            messagePreview:
-              redacted || previewMode === 'encrypted' || !categoryPreview ? body : messagePreview,
-            senderId: actorId ?? '',
-            recipientId: userId,
-            isGroup: isGroupChat ? 'true' : 'false',
-            isGroupChat: isGroupChat ? 'true' : 'false',
-            secret: 'false',
-            senderAvatar: actorAvatar ?? '',
-            showPreview: prefs.hide_content_on_lock_screen ? 'false' : 'true',
-            showSender: prefs.hide_content_on_lock_screen ? 'false' : 'true',
-            url: copy.url,
-            category: copy.pref,
-            messageId: messageId ?? '',
-            eventId: eventRow?.id ?? '',
-            redacted: redacted ? 'true' : 'false',
-            silent: silent ? 'true' : 'false',
-          };
-        }
-
-        for (const row of deviceTokens) {
-          const message = buildFcmMessage({
-            token: row.token,
-            title,
-            body,
-            data,
-            channelId,
-            priority: 'high',
-            // A call that arrives after it stopped ringing is worse than no
-            // notification at all, so calls expire quickly.
-            ttlSeconds: isCall && pushType !== 'missed_call' ? 30 : 86400,
-            tag: copy.tag,
-            visibility: redacted || prefs.hide_content_on_lock_screen ? 'private' : 'public',
-            sound: isCall ? 'ringtone' : 'default',
-          });
-          const result = await sendFcm(config, message);
-          if (result.ok) {
-            delivered += 1;
-            await admin
-              .from('fcm_tokens')
-              .update({ last_seen_at: new Date().toISOString() })
-              .eq('id', row.id);
-          } else if (isDeadToken(result.status, result.body)) {
-            await admin
-              .from('fcm_tokens')
-              .update({ revoked_at: new Date().toISOString() })
-              .eq('id', row.id);
-          } else {
-            lastError = `FCM ${result.status}: ${result.body}`;
-          }
-        }
       }
     } else {
       // No app id or no REST key. Say so explicitly rather than reporting a
       // bare `push_failed`, so the delivery row names the real cause.
-      lastError = 'fcm_not_configured';
+      lastError = 'onesignal_not_configured';
       if (category === 'test') probeError = lastError;
     }
 
-    for (const sub of delivered > 0 ? [] : (subs ?? [])) {
-      let attempt = 0;
-      while (attempt < 3) {
-        attempt += 1;
-        try {
-          await webpush.sendNotification(
-            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-            payload,
-            {
-              // 'high' tells FCM to wake the device immediately instead of
-              // batching until the next Doze maintenance window. That batching
-              // is why a locked phone only saw the alert after the drawer was
-              // pulled down.
-              urgency: 'high',
-              TTL: 3600,
-            },
-          );
-          delivered += 1;
-          lastError = null;
-          await admin
-            .from('push_subscriptions')
-            .update({ last_seen_at: new Date().toISOString() })
-            .eq('id', sub.id);
-          break;
-        } catch (err) {
-          const status = (err as { statusCode?: number }).statusCode;
-          // A 403 from FCM almost always means the VAPID private key does not
-          // match the public key the browser subscribed with. The raw message
-          // ("Received unexpected response code") hides that, so name it.
-          lastError =
-            status === 403
-              ? '403: VAPID signature rejected — vapid_private_key does not match the vapid_public_key this subscription was created with.'
-              : `${status ?? 'ERR'}: ${err instanceof Error ? err.message : String(err)}`;
-          if (status === 404 || status === 410) {
-            await admin
-              .from('push_subscriptions')
-              .update({ revoked_at: new Date().toISOString() })
-              .eq('id', sub.id);
-            break;
-          }
-          if ((status === 429 || (status && status >= 500)) && attempt < 3) {
-            await sleep(300 * attempt);
-            continue;
-          }
-          break;
-        }
-      }
+    if (claim) {
+      await admin
+        .from('notification_deliveries')
+        .update({
+          status: delivered > 0 ? 'sent' : 'failed',
+          reason: delivered > 0 ? null : 'push_failed',
+          error: delivered > 0 ? null : lastError,
+        })
+        .eq('id', claim.id);
     }
-
-    await admin
-      .from('notification_deliveries')
-      .update({
-        status: delivered > 0 ? 'sent' : 'failed',
-        reason: delivered > 0 ? null : 'push_failed',
-        error: delivered > 0 ? null : lastError,
-      })
-      .eq('id', claim?.id ?? '');
     if (delivered > 0) summary.sent += 1;
     else summary.failed += 1;
   }
 
-  await clearPreview();
-  return json(summary);
-    }
-});
-
-// Direct FCM (HTTP v1) helpers. Credentials come from fcm_credentials when
-// enabled, otherwise from FIREBASE_* function secrets. Values never logged.
-type FcmConfig = { projectId: string; clientEmail: string; privateKey: string };
-function fcmBase64url(bytes: Uint8Array): string {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-function fcmPemToDer(pem: string): Uint8Array {
-  const body = pem.replace(/-----BEGIN PRIVATE KEY-----/, '').replace(/-----END PRIVATE KEY-----/, '').replace(/\s+/g, '');
-  const binary = atob(body);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-async function loadFcmConfig(admin: ReturnType<typeof createClient>): Promise<FcmConfig | null> {
-  try {
-    const { data: row } = await admin.from('fcm_credentials').select('enabled, project_id, client_email, private_key').eq('id', true).maybeSingle();
-    if (row?.enabled === true) {
-      const account = parseServiceAccount(JSON.stringify({ project_id: row.project_id, client_email: row.client_email, private_key: row.private_key }));
-      if (account) return account;
-    }
-  } catch { /* fall through to env secrets */ }
-  const account = parseServiceAccount(JSON.stringify({ project_id: Deno.env.get('FIREBASE_PROJECT_ID') ?? '', client_email: Deno.env.get('FIREBASE_CLIENT_EMAIL') ?? '', private_key: Deno.env.get('FIREBASE_PRIVATE_KEY') ?? '' }));
-  return account;
-}
-let fcmTokenCache: { value: string; expiresAt: number } | null = null;
-async function fcmAccessToken(config: FcmConfig): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  if (fcmTokenCache && fcmTokenCache.expiresAt > now + 60) return fcmTokenCache.value;
-  const header = fcmBase64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
-  const claim = fcmBase64url(new TextEncoder().encode(JSON.stringify({ iss: config.clientEmail, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })));
-  const unsigned = `${header}.${claim}`;
-  const key = await crypto.subtle.importKey('pkcs8', fcmPemToDer(config.privateKey), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
-  const jwt = `${unsigned}.${fcmBase64url(new Uint8Array(signature))}`;
-  const response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }) });
-  const payload = (await response.json()) as { access_token?: string; error_description?: string };
-  if (!response.ok || !payload.access_token) throw new Error(payload.error_description ?? `Token exchange failed (${response.status})`);
-  fcmTokenCache = { value: payload.access_token, expiresAt: now + 3600 };
-  return payload.access_token;
-}
-async function sendFcm(config: FcmConfig | null, message: unknown): Promise<{ ok: boolean; status: number; body: string }> {
-  if (!config) return { ok: false, status: 0, body: 'fcm_not_configured' };
-  try {
-    const access = await fcmAccessToken(config);
-    const response = await fetch(`https://fcm.googleapis.com/v1/projects/${config.projectId}/messages:send`, { method: 'POST', headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' }, body: JSON.stringify(message) });
-    const body = response.ok ? '' : (await response.text()).slice(0, 300);
-    return { ok: response.ok, status: response.status, body };
-  } catch (err) {
-    return { ok: false, status: 0, body: err instanceof Error ? err.message : String(err) };
+  // The plaintext preview exists only for this push. Do not keep it.
+  if (previewMessageId) {
+    await admin.from('messages').update({ preview_text: null }).eq('id', previewMessageId);
   }
-}
+
+  return json(category === 'test' && probeError ? { ...summary, error: probeError } : summary);
+});

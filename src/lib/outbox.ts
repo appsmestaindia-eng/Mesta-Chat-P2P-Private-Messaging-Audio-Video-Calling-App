@@ -23,7 +23,10 @@ export interface OutboxItem {
   msg_type: string;
   media_path: string | null;
   media_meta: Json | null;
-  reply_to_id: string | null; preview_text?: string | null;
+  reply_to_id: string | null;
+  preview_text?: string | null;
+  /** Who wrote it. Missing on messages queued by an older version. */
+  account_id?: string;
   created_at: string;
   attempts: number;
   next_attempt_at: number;
@@ -119,7 +122,7 @@ let flushing = false;
  * Drains the queue in send order. Stops at the first failure so messages keep
  * their original sequence instead of arriving out of order.
  */
-export async function flushOutbox(send: Sender): Promise<void> {
+export async function flushOutbox(send: Sender, accountId?: string): Promise<void> {
   if (flushing) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   flushing = true;
@@ -128,6 +131,8 @@ export async function flushOutbox(send: Sender): Promise<void> {
     const now = Date.now();
     for (const item of items) {
       if (item.next_attempt_at > now) continue;
+      // Another account on this phone must not send someone else's message.
+      if (accountId && item.account_id && item.account_id !== accountId) continue;
       try {
         const row = await send(item);
         await removePending(item.id);

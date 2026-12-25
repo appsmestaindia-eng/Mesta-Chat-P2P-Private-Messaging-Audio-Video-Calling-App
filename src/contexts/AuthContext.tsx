@@ -12,6 +12,7 @@ import { supabase } from '@/db/supabase';
 import { fetchMyProfile, logSecurityEvent, touchLastSeen } from '@/services/api';
 import { ensureDevice } from '@/lib/e2ee';
 import { clearAccount, clearAll } from '@/lib/chatCache';
+import { setPushUser } from '@/lib/androidApp';
 import { reset as resetProfileCache } from '@/lib/profileCache';
 import type { Profile } from '@/types/types';
 
@@ -149,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, changed) => {
+      if (event === 'SIGNED_OUT') setPushUser('');
       const session = changed ?? (event === 'SIGNED_OUT' ? null : offlineSession());
       setUser(session?.user ?? null);
       void loadProfile(session);
@@ -201,6 +203,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     await logSecurityEvent('logout', 'info', {});
     const accountId = user?.id;
+    setPushUser('');
     await supabase.auth.signOut();
     // Wipe cached chat history and profiles so the next person to open this
     // device cannot read the previous session's conversations.

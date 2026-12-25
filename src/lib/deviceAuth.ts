@@ -29,6 +29,8 @@ function fromB64Url(value: string): Uint8Array<ArrayBuffer> {
  * a status string, or a JSON object, and any of those is accepted.
  */
 type NativeBridge = {
+  biometricReady?: () => boolean;
+  startBiometric?: () => void;
   authenticateBiometric?: () => unknown;
   biometricPrompt?: () => unknown;
   promptBiometric?: () => unknown;
@@ -44,8 +46,39 @@ function bridgeMethod(bridge: NativeBridge): (() => unknown) | null {
   return bridge.authenticateBiometric ?? bridge.biometricPrompt ?? bridge.promptBiometric ?? null;
 }
 
+let nativePromptOpen = false;
+
+/** The system prompt can briefly hide the page; that must not count as leaving. */
+export function isBiometricPromptOpen(): boolean {
+  return nativePromptOpen;
+}
+
+/** Our Android app answers with an event, so the page never freezes meanwhile. */
+function promptAndroid(bridge: NativeBridge): Promise<boolean> {
+  return new Promise((resolve) => {
+    nativePromptOpen = true;
+    const finish = (ok: boolean) => {
+      window.clearTimeout(timer);
+      window.removeEventListener('mesta:biometric-ok', succeeded);
+      window.removeEventListener('mesta:biometric-failed', failed);
+      // Outlives the visibility events queued behind the prompt.
+      window.setTimeout(() => {
+        nativePromptOpen = false;
+      }, 500);
+      resolve(ok);
+    };
+    const succeeded = () => finish(true);
+    const failed = () => finish(false);
+    const timer = window.setTimeout(failed, 60_000);
+    window.addEventListener('mesta:biometric-ok', succeeded);
+    window.addEventListener('mesta:biometric-failed', failed);
+    bridge.startBiometric?.();
+  });
+}
+
 export function nativeBiometricAvailable(): boolean {
   const bridge = nativeBridge();
+  if (bridge?.startBiometric) return bridge.biometricReady?.() === true;
   return Boolean(bridge && bridgeMethod(bridge));
 }
 
@@ -53,6 +86,9 @@ export function nativeBiometricAvailable(): boolean {
 async function runNativeBiometric(): Promise<boolean | null> {
   const bridge = nativeBridge();
   if (!bridge) return null;
+  if (bridge.startBiometric) {
+    return bridge.biometricReady?.() === true ? promptAndroid(bridge) : false;
+  }
   const method = bridgeMethod(bridge);
   if (!method) return null;
   try {

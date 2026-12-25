@@ -150,6 +150,13 @@
     </div>
     <div id="root"></div>
     <script>
+      // The Android app opens straight into the chats, with no splash.
+      if (window.MestaNative || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
+        var nativeSplash = document.getElementById('mesta-splash');
+        if (nativeSplash) nativeSplash.parentNode.removeChild(nativeSplash);
+      }
+    </script>
+    <script>
       (function () {
         var el = document.getElementById('mesta-splash');
         if (!el) return;

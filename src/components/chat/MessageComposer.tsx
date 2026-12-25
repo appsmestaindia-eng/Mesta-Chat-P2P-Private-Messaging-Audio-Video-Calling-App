@@ -236,10 +236,10 @@ export function MessageComposer({
       sender_id: userId,
       ciphertext: body,
       iv: '',
-      msg_type: 'text', preview_text: body.slice(0, 200),
+      msg_type: 'text',
       media_path: null,
       media_meta: null,
-      reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
+      reply_to_id: replyId,
       created_at: new Date().toISOString(),
       expires_at: null,
       deleted_for_everyone: false,
@@ -258,9 +258,9 @@ export function MessageComposer({
         conversation_id: conversationId,
         ciphertext: encrypted.ciphertext,
         iv: encrypted.iv,
-        msg_type: 'text', preview_text: body.slice(0, 200),
-        reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
-        preview_text: body,
+        msg_type: 'text',
+        reply_to_id: replyId,
+        preview_text: body.slice(0, 200),
       });
       onSent(row, tempId);
     } catch (err) {
@@ -273,10 +273,12 @@ export function MessageComposer({
           conversation_id: conversationId,
           ciphertext: encrypted.ciphertext,
           iv: encrypted.iv,
-          msg_type: 'text', preview_text: body.slice(0, 200),
+          msg_type: 'text',
           media_path: null,
           media_meta: null,
-          reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
+          reply_to_id: replyId,
+          preview_text: body.slice(0, 200),
+          account_id: userId,
           created_at: new Date().toISOString(),
         }).catch(() => undefined);
         toast.message('Message queued — it will send when you are back online.');
@@ -408,7 +410,7 @@ export function MessageComposer({
       msg_type: type,
       media_path: path,
       media_meta: meta,
-      reply_to_id: replyTo?.id ?? null, preview_text: body.slice(0, 200),
+      reply_to_id: replyTo?.id ?? null,
     });
     onSent(row);
     return row;
@@ -530,7 +532,7 @@ export function MessageComposer({
         msg_type: 'voice',
         media_path: path,
         media_meta: meta,
-        reply_to_id: replyTo?.id ?? null, preview_text: body.slice(0, 200),
+        reply_to_id: replyTo?.id ?? null,
       });
       onSent(row);
       onCancelReply();
@@ -624,7 +626,7 @@ export function MessageComposer({
       msg_type: 'location',
       media_path: null,
       media_meta: null,
-      reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
+      reply_to_id: replyId,
       created_at: new Date().toISOString(),
       expires_at: null,
       deleted_for_everyone: false,
@@ -640,7 +642,7 @@ export function MessageComposer({
         ciphertext,
         iv,
         msg_type: 'location',
-        reply_to_id: replyId, preview_text: body.slice(0, 200), preview_text: body.slice(0, 200),
+        reply_to_id: replyId,
         preview_text: 'Location',
       });
       onSent(row, tempId);

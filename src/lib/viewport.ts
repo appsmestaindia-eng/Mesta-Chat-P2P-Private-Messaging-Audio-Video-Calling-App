@@ -23,7 +23,8 @@ export interface NativeInsets {
 }
 
 interface ViewportBridge {
-  getInsets?: () => NativeInsets | null | undefined;
+  /** An object, or the same thing as JSON: Java methods can only return strings. */
+  getInsets?: () => NativeInsets | string | null | undefined;
 }
 
 function bridge(): ViewportBridge | null {
@@ -38,8 +39,14 @@ function setPx(root: HTMLElement, name: string, value: number | undefined): void
 
 /** Reads the wrapper's insets, if it publishes any. */
 export function applyNativeInsets(root: HTMLElement = document.documentElement): boolean {
-  const insets = bridge()?.getInsets?.();
-  if (!insets) return false;
+  const raw = bridge()?.getInsets?.();
+  if (!raw) return false;
+  let insets: NativeInsets;
+  try {
+    insets = typeof raw === 'string' ? (JSON.parse(raw) as NativeInsets) : raw;
+  } catch {
+    return false;
+  }
   setPx(root, '--native-inset-top', insets.top);
   setPx(root, '--native-inset-bottom', insets.bottom);
   setPx(root, '--native-inset-left', insets.left);
@@ -116,6 +123,7 @@ export function installViewportSync(): () => void {
   window.addEventListener('pageshow', schedule);
   window.addEventListener('focus', schedule);
   window.addEventListener('mesta:native-ready', schedule);
+  window.addEventListener('mesta:native-ready-insets', schedule);
   document.addEventListener('visibilitychange', schedule);
   visual?.addEventListener('resize', schedule);
   visual?.addEventListener('scroll', schedule);
@@ -127,6 +135,7 @@ export function installViewportSync(): () => void {
     window.removeEventListener('pageshow', schedule);
     window.removeEventListener('focus', schedule);
     window.removeEventListener('mesta:native-ready', schedule);
+    window.removeEventListener('mesta:native-ready-insets', schedule);
     document.removeEventListener('visibilitychange', schedule);
     visual?.removeEventListener('resize', schedule);
     visual?.removeEventListener('scroll', schedule);

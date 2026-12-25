@@ -63,6 +63,7 @@ function PushStatusCard() {
     ['Full-screen calls allowed', yes(status.fullScreenCalls)],
     ['Battery unrestricted', yes(status.batteryUnrestricted)],
     ['Push token on this phone', yes(status.token)],
+    ['Linked to your account for push', yes(status.oneSignal === true)],
     [
       'Last push received',
       status.lastPushAt

@@ -67,6 +67,12 @@ public class IncomingCallActivity extends Activity {
         row.addView(button(isGroup ? "Join" : "Accept", Color.rgb(46, 125, 50),
             () -> choose("accept", true)), weighted());
         root.addView(row);
+        // Android 15+ draws behind the system bars; keep the buttons clear of them.
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(dp(24), dp(72) + insets.getSystemWindowInsetTop(),
+                dp(24), dp(48) + insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         setContentView(root);
 
         handler.removeCallbacksAndMessages(null);
@@ -102,6 +108,11 @@ public class IncomingCallActivity extends Activity {
         IncomingCallActivity activity = current;
         if (activity == null || !callId.equals(activity.getIntent().getStringExtra("callId"))) return;
         activity.runOnUiThread(activity::finish);
+    }
+
+    static void dismissCurrent() {
+        IncomingCallActivity activity = current;
+        if (activity != null) activity.runOnUiThread(activity::finish);
     }
 
     @Override
