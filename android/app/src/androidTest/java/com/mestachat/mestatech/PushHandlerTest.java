@@ -133,12 +133,25 @@ public class PushHandlerTest {
         assertNotNull(shown("event:e3"));
     }
 
-    /** Not a check: signs an emulator in as a test id so a real push can be sent to it. */
     @Test
-    public void linkTestId() throws Exception {
-        String id = InstrumentationRegistry.getArguments().getString("pushUser");
-        if (id == null) return;
-        new MestaBridge(context).setPushUser(id);
-        Thread.sleep(15_000);
+    public void callWakesASleepingPhone() throws Exception {
+        android.os.PowerManager power = context.getSystemService(android.os.PowerManager.class);
+        InstrumentationRegistry.getInstrumentation().getUiAutomation()
+            .executeShellCommand("input keyevent KEYCODE_SLEEP").close();
+        for (int i = 0; i < 50 && power.isInteractive(); i++) Thread.sleep(100);
+        Thread.sleep(2000);
+        PushHandler.handle(context, data("type", "incoming_call", "callId", "k3", "chatId", "c1",
+            "title", "Darshan", "body", "Incoming voice call", "callType", "audio", "isGroupChat", "false"));
+        long start = System.currentTimeMillis();
+        while (!IncomingCallActivity.isShowing("k3") && System.currentTimeMillis() - start < 25_000) Thread.sleep(200);
+        android.util.Log.i("MestaTest", "ring screen after " + (System.currentTimeMillis() - start) + " ms, screen on: "
+            + power.isInteractive());
+        assertTrue("ring screen shown", IncomingCallActivity.isShowing("k3"));
+        for (int i = 0; i < 50 && !power.isInteractive(); i++) Thread.sleep(100);
+        assertTrue("screen turned on", power.isInteractive());
+        Thread.sleep(6000);
+        PushHandler.handle(context, data("type", "call_ended", "callId", "k3"));
+        for (int i = 0; i < 50 && IncomingCallActivity.isShowing("k3"); i++) Thread.sleep(100);
+        assertTrue("ring screen closed", !IncomingCallActivity.isShowing("k3"));
     }
 }

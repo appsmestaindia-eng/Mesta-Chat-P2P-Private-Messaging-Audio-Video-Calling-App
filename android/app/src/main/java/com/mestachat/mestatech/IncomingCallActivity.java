@@ -110,6 +110,12 @@ public class IncomingCallActivity extends Activity {
         activity.runOnUiThread(activity::finish);
     }
 
+    static boolean isShowing(String callId) {
+        IncomingCallActivity activity = current;
+        return activity != null && !activity.isFinishing()
+            && callId.equals(activity.getIntent().getStringExtra("callId"));
+    }
+
     static void dismissCurrent() {
         IncomingCallActivity activity = current;
         if (activity != null) activity.runOnUiThread(activity::finish);

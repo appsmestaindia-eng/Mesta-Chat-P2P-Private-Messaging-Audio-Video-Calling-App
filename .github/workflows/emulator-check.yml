@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [36]
+        api: [30, 34, 36]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
