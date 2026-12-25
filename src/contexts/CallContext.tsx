@@ -74,6 +74,8 @@ interface CallContextType {
   cameraError: string | null;
   clearCameraError: () => void;
   sharing: boolean;
+  /** The other person is sharing their screen, in a voice or a video call. */
+  remoteSharing: boolean;
   toggleScreenShare: () => Promise<void>;
   videoRequested: boolean;
   acceptVideoRequest: () => Promise<void>;
@@ -122,6 +124,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [preCallMuted, setPreCallMuted] = useState(false);
   const [cameraOff, setCameraOff] = useState(false);
   const [remoteCameraOff, setRemoteCameraOff] = useState(false);
+  const [remoteSharing, setRemoteSharing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -375,6 +378,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setMuted(false);
     setCameraOff(false);
     setRemoteCameraOff(false);
+    setRemoteSharing(false);
     setElapsed(0);
     screenTrackRef.current?.stop();
     screenTrackRef.current = null;
@@ -402,6 +406,11 @@ export function CallProvider({ children }: { children: ReactNode }) {
       // stream. The sender has to say so explicitly.
       channel.on('broadcast', { event: 'camera' }, ({ payload }) => {
         setRemoteCameraOff(Boolean((payload as { off?: boolean })?.off));
+      });
+      // A shared screen travels as an ordinary video track. Without this the
+      // receiver hides it in a voice call, or while the sender's camera is off.
+      channel.on('broadcast', { event: 'screen' }, ({ payload }) => {
+        setRemoteSharing(Boolean((payload as { on?: boolean })?.on));
       });
       channel.on('broadcast', { event: 'ended' }, () => {
         setPhaseSafe('ended');
@@ -549,10 +558,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
       });
       const track = fresh.getVideoTracks()[0];
       if (!track) return;
-      connectionsRef.current.forEach((pc) => {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) void sender.replaceTrack(track);
-      });
+      // While sharing, the video sender carries the screen. The new camera is
+      // picked up from the local stream when sharing stops.
+      if (!screenTrackRef.current) {
+        connectionsRef.current.forEach((pc) => {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+          if (sender) void sender.replaceTrack(track);
+        });
+      }
       stream.removeTrack(current);
       current.stop();
       stream.addTrack(track);
@@ -571,11 +584,14 @@ export function CallProvider({ children }: { children: ReactNode }) {
     const hasVideo = stream.getVideoTracks().length > 0;
 
     if (hasVideo) {
-      connectionsRef.current.forEach((pc) => {
-        pc.getSenders().forEach((sender) => {
-          if (sender.track?.kind === 'video') void pc.removeTrack(sender);
+      // A shared screen keeps its sender; only the camera goes away.
+      if (!screenTrackRef.current) {
+        connectionsRef.current.forEach((pc) => {
+          pc.getSenders().forEach((sender) => {
+            if (sender.track?.kind === 'video') void pc.removeTrack(sender);
+          });
         });
-      });
+      }
       stream.getVideoTracks().forEach((track) => {
         stream.removeTrack(track);
         track.stop();
@@ -607,6 +623,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
       }
       stream.addTrack(track);
       connectionsRef.current.forEach((pc) => {
+        if (screenTrackRef.current) return;
         const existing = pc
           .getTransceivers()
           .find((t) => t.receiver.track?.kind === 'video' || t.sender.track?.kind === 'video');
@@ -679,6 +696,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     });
     track.stop();
     setSharing(false);
+    channelRef.current?.send({ type: 'broadcast', event: 'screen', payload: { on: false } });
     if (!camera) await renegotiate();
   }, [renegotiate]);
 
@@ -710,6 +728,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         }
       });
       setSharing(true);
+      channelRef.current?.send({ type: 'broadcast', event: 'screen', payload: { on: true } });
       if (!replaced) await renegotiate();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Screen sharing was cancelled.');
@@ -905,6 +924,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         cameraError,
         clearCameraError,
         sharing,
+        remoteSharing,
         toggleScreenShare,
         videoRequested,
         acceptVideoRequest,

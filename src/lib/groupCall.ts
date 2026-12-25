@@ -467,7 +467,13 @@ export class GroupCallEngine {
   private syncSenders(pc: RTCPeerConnection): void {
     const stream = this.localStream;
     if (!stream) return;
-    for (const track of stream.getTracks()) {
+    // While sharing, the video sender carries the screen, also for people who
+    // join later. The camera returns when sharing stops.
+    const screen = this.screenStream?.getVideoTracks()[0];
+    const tracks = screen
+      ? [...stream.getAudioTracks(), screen]
+      : stream.getTracks();
+    for (const track of tracks) {
       const sender = pc.getSenders().find((item) => item.track?.kind === track.kind);
       if (sender) {
         if (sender.track !== track) void sender.replaceTrack(track).catch(() => undefined);
@@ -775,7 +781,7 @@ export class GroupCallEngine {
         // fresh offer.
         const needsOffer: string[] = [];
         this.peers.forEach((entry, userId) => {
-          if (!entry.pc) return;
+          if (!entry.pc || this.screenSharing) return;
           const sender = entry.pc.getSenders().find((item) => item.track?.kind === 'video');
           if (sender) void sender.replaceTrack(track).catch(() => undefined);
           else needsOffer.push(userId);

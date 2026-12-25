@@ -13,6 +13,8 @@ export interface StageVideoItem {
   speaking?: boolean;
   reconnecting?: boolean;
   isSelf?: boolean;
+  /** A shared screen: shown whole, never cropped. */
+  isScreen?: boolean;
 }
 
 function initials(name: string): string {
@@ -111,7 +113,7 @@ export function StageVideoSurface({
           // The primary stage fills the screen, so it covers rather than
           // letterboxes. Compact tiles keep contain: a 100px thumbnail cropped
           // to fill is worse than a small letterboxed one.
-          fit === 'contain'
+          fit === 'contain' || item.isScreen
             ? 'object-contain'
             : fit === 'cover'
               ? 'object-cover'

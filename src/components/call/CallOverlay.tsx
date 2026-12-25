@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CallStage } from '@/components/call/CallStage';
 import { FloatingCall } from '@/components/call/FloatingCall';
+import { PipCallView } from '@/components/call/PipCallView';
 import type { StageVideoItem } from '@/components/call/StageVideoSurface';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
@@ -61,6 +62,7 @@ export function CallOverlay() {
     switchCamera,
     toggleVideoMode,
     sharing,
+    remoteSharing,
     toggleScreenShare,
     videoRequested,
     acceptVideoRequest,
@@ -136,7 +138,11 @@ export function CallOverlay() {
   // stream cannot work: a disabled track keeps delivering black frames, so
   // `enabled`/`muted` stay true and the tile renders as an unexplained void.
   const remoteCameraOff =
-    !remoteStream || remoteStream.getVideoTracks().length === 0 || signalledCameraOff;
+    !remoteStream ||
+    remoteStream.getVideoTracks().length === 0 ||
+    (signalledCameraOff && !remoteSharing);
+  // A shared screen needs the video stage in a voice call too.
+  const showStage = isVideo || remoteSharing;
 
   // Both participants stay mounted for the whole call. Swapping only changes
   // which one occupies the primary region, so no stream is ever re-created.
@@ -147,21 +153,26 @@ export function CallOverlay() {
       avatarUrl: peerAvatar,
       stream: remoteStream,
       cameraOff: remoteCameraOff,
+      isScreen: remoteSharing,
     },
     {
       id: 'self',
       name: myName,
       avatarUrl: myAvatar,
       stream: localStream,
-      cameraOff,
+      cameraOff: cameraOff || !isVideo,
       isSelf: true,
     },
   ];
 
+  if (inSmallWindow) {
+    return <PipCallView item={stageParticipants[0]} status={phase === 'active' ? formatElapsed(elapsed) : 'Connecting…'} />;
+  }
+
   if (minimized && (phase === 'active' || phase === 'connecting' || phase === 'outgoing')) {
     return (
       <FloatingCall
-        isVideo={isVideo}
+        isVideo={showStage}
         stream={remoteStream}
         muted={muted}
         remoteCameraOn={!remoteCameraOff}
@@ -186,7 +197,7 @@ export function CallOverlay() {
     <div className="fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden bg-call text-call-foreground">
       {/* Background video stage layer */}
       <div className="absolute inset-0 z-0">
-        {isVideo ? (
+        {showStage ? (
           <CallStage
             participants={stageParticipants}
             primaryId={stagePrimaryId}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CallStage } from '@/components/call/CallStage';
 import { FloatingCall } from '@/components/call/FloatingCall';
+import { PipCallView } from '@/components/call/PipCallView';
 import { GroupDesktopStage } from '@/components/call/GroupDesktopStage';
 import { GroupVideoGrid, type GridParticipant } from '@/components/call/GroupVideoGrid';
 import { SpeakerRing, SpeakingBars } from '@/components/call/SpeakerRing';
@@ -396,6 +397,27 @@ export default function GroupCallOverlay() {
 
   // Minimizing only changes what is rendered. The overlay stays mounted, so the
   // peer connections, the local tracks and the remote audio sinks are untouched.
+  if (inSmallWindow) {
+    const live = (p: GroupParticipant) =>
+      Boolean(p.stream?.getVideoTracks().some((track) => track.readyState === 'live' && !track.muted));
+    const others = participants.filter((p) => !p.isSelf);
+    const focus =
+      others.find((p) => p.userId === pinnedStage) ?? others.find(live) ?? others[0] ?? participants[0];
+    return (
+      <PipCallView
+        item={{
+          id: focus?.userId ?? 'group',
+          name: focus?.displayName ?? (groupTitle || 'Group call'),
+          avatarUrl: avatarUrl(focus?.avatarUrl ?? null, 160),
+          stream: focus?.stream ?? null,
+          cameraOff: !focus || !live(focus),
+          isSelf: focus?.isSelf,
+        }}
+        status={formatElapsed(elapsed)}
+      />
+    );
+  }
+
   if (minimized) {
     const focus =
       (pinnedStage ? participants.find((p) => p.userId === pinnedStage) : undefined) ??

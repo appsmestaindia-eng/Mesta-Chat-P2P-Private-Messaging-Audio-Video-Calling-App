@@ -202,7 +202,13 @@ public class MainActivity extends BridgeActivity {
     static void setCallActive(boolean active) {
         callActive = active;
         MainActivity activity = instance;
-        if (activity != null) activity.runOnUiThread(activity::updateAutoPip);
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            activity.updateAutoPip();
+            // The call ended in the small window: close it instead of showing chats in it.
+            if (!active && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                && activity.isInPictureInPictureMode()) activity.moveTaskToBack(true);
+        });
     }
 
     private PictureInPictureParams pipParams() {
@@ -214,8 +220,13 @@ public class MainActivity extends BridgeActivity {
         return builder.build();
     }
 
+    private boolean canPip() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
     private void updateAutoPip() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setPictureInPictureParams(pipParams());
+        // Phones without this feature throw on the call below.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canPip()) setPictureInPictureParams(pipParams());
     }
 
     /** Leaving the app during a call keeps it on screen in a small window. */
@@ -224,9 +235,7 @@ public class MainActivity extends BridgeActivity {
         super.onUserLeaveHint();
         if (!callActive || choosingScreen || Build.VERSION.SDK_INT < Build.VERSION_CODES.O
             || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return;
-        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-            enterPictureInPictureMode(pipParams());
-        }
+        if (canPip()) enterPictureInPictureMode(pipParams());
     }
 
     @Override
