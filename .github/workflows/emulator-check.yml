@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - run: pnpm install --frozen-lockfile && pnpm exec vite build && pnpm exec cap sync android
-      - run: ./gradlew assembleDebug assembleDebugAndroidTest --no-daemon -q
+      - run: ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon -q
         working-directory: android
       - run: ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --no-daemon -q | grep -m3 "com.onesignal:OneSignal"
         working-directory: android
@@ -34,3 +34,6 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash .github/emulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "shots-${{ matrix.api }}", path: "*.png" }
