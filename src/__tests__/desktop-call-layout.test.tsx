@@ -30,17 +30,15 @@ describe('desktop 1-to-1 call layout', () => {
   });
 
   it('keeps the primary stage clear of the header and the control bar', () => {
-    const { container } = render(<CallStage participants={twoParticipants} layout="desktop" />);
-    const row = container.firstElementChild?.firstElementChild as HTMLElement;
+    render(<CallStage participants={twoParticipants} layout="desktop" />);
+    const row = screen.getByTestId('stage-row');
     expect(row.style.paddingTop).not.toBe('');
     expect(row.style.paddingBottom).not.toBe('');
   });
 
   it('does not double-inset when the container already excludes the chrome', () => {
-    const { container } = render(
-      <CallStage participants={twoParticipants} layout="desktop" reserveChrome={false} />,
-    );
-    const row = container.firstElementChild?.firstElementChild as HTMLElement;
+    render(<CallStage participants={twoParticipants} layout="desktop" reserveChrome={false} />);
+    const row = screen.getByTestId('stage-row');
     expect(row.style.paddingTop).toBe('0px');
     expect(row.style.paddingBottom).toBe('0px');
   });
@@ -116,6 +114,16 @@ describe('desktop group call layout', () => {
     const rail = container.querySelector('.w-48');
     expect(rail?.textContent).not.toContain('Person 4');
     expect(rail?.textContent).toContain('Person 3');
+  });
+
+  it('marks the stage as pinned so it does not look like it ignores the speaker', () => {
+    render(<GroupDesktopStage participants={withSpeaker('p3')} pinnedId="p4" />);
+    expect(screen.getByText('Pinned')).toBeTruthy();
+  });
+
+  it('shows no pin badge when nobody is pinned', () => {
+    render(<GroupDesktopStage participants={base} pinnedId={null} />);
+    expect(screen.queryByText('Pinned')).toBeNull();
   });
 });
 

@@ -35,7 +35,17 @@ function initials(name: string): string {
  * listener is attached, which used to hide every remote tile behind an avatar
  * forever.
  */
-export function GridTile({ participant }: { participant: GridParticipant }) {
+export function GridTile({
+  participant,
+  featured = false,
+}: {
+  participant: GridParticipant;
+  /**
+   * Larger type and a heavier frame for the desktop featured stage. Defaults to
+   * false, so the tablet and mobile grid renders exactly as it always has.
+   */
+  featured?: boolean;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
 
@@ -68,7 +78,8 @@ export function GridTile({ participant }: { participant: GridParticipant }) {
   return (
     <div
       className={cn(
-        'relative h-full w-full overflow-hidden rounded-xl border bg-call transition-colors duration-200',
+        'relative h-full w-full overflow-hidden rounded-xl bg-call transition-colors duration-200',
+        featured ? 'border-2' : 'border',
         participant.speaking ? 'border-primary' : 'border-border',
       )}
     >
@@ -97,10 +108,20 @@ export function GridTile({ participant }: { participant: GridParticipant }) {
             <img
               src={participant.avatarUrl}
               alt=""
-              className="h-14 w-14 rounded-full border border-call-foreground/20 object-cover md:h-20 md:w-20"
+              className={cn(
+                'rounded-full border border-call-foreground/20 object-cover',
+                featured ? 'h-24 w-24 md:h-32 md:w-32' : 'h-14 w-14 md:h-20 md:w-20',
+              )}
             />
           ) : (
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-call-foreground/15 text-lg font-bold text-call-foreground md:h-20 md:w-20 md:text-2xl">
+            <span
+              className={cn(
+                'flex items-center justify-center rounded-full bg-call-foreground/15 font-bold text-call-foreground',
+                featured
+                  ? 'h-24 w-24 text-2xl md:h-32 md:w-32 md:text-4xl'
+                  : 'h-14 w-14 text-lg md:h-20 md:w-20 md:text-2xl',
+              )}
+            >
               {initials(participant.name) || 'M'}
             </span>
           )}
@@ -120,19 +141,45 @@ export function GridTile({ participant }: { participant: GridParticipant }) {
         </span>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/70 to-transparent px-2 pb-1.5 pt-6">
-        <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-white md:text-xs">
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/70 to-transparent',
+          featured ? 'px-3 pb-2.5 pt-10' : 'px-2 pb-1.5 pt-6',
+        )}
+      >
+        <span
+          className={cn(
+            'min-w-0 flex-1 truncate font-medium text-white',
+            featured ? 'text-sm md:text-base' : 'text-[11px] md:text-xs',
+          )}
+        >
           {participant.name}
           {participant.isSelf && <span className="text-white/70"> (you)</span>}
         </span>
         {!participant.micOn && (
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/50">
-            <MicOff className="h-3 w-3 text-white" aria-hidden="true" />
+          <span
+            className={cn(
+              'flex shrink-0 items-center justify-center rounded-full bg-black/50',
+              featured ? 'h-7 w-7' : 'h-5 w-5',
+            )}
+          >
+            <MicOff
+              className={cn('text-white', featured ? 'h-4 w-4' : 'h-3 w-3')}
+              aria-hidden="true"
+            />
           </span>
         )}
         {!participant.cameraOn && (
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/50">
-            <VideoOff className="h-3 w-3 text-white" aria-hidden="true" />
+          <span
+            className={cn(
+              'flex shrink-0 items-center justify-center rounded-full bg-black/50',
+              featured ? 'h-7 w-7' : 'h-5 w-5',
+            )}
+          >
+            <VideoOff
+              className={cn('text-white', featured ? 'h-4 w-4' : 'h-3 w-3')}
+              aria-hidden="true"
+            />
           </span>
         )}
       </div>

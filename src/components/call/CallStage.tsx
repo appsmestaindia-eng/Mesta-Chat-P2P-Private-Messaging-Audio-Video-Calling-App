@@ -1,4 +1,4 @@
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowLeftRight, MicOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type StageVideoItem, StageVideoSurface } from '@/components/call/StageVideoSurface';
 import {
@@ -33,6 +33,34 @@ function useStageLayout(explicit?: StageLayout): StageLayout {
     };
   }, [explicit]);
   return layout;
+}
+
+/**
+ * Name and mute state for a desktop stage surface.
+ *
+ * `StageVideoSurface` only prints a name while the avatar fallback is showing,
+ * so a live video had no label at all. Desktop has the room for a permanent
+ * chip; mobile and tablet keep the unlabelled surface they have today.
+ */
+function StageNameChip({ item, compact = false }: { item: StageVideoItem; compact?: boolean }) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/75 via-black/25 to-transparent px-3 pb-2 pt-10">
+      <span
+        className={cn(
+          'min-w-0 flex-1 truncate font-medium text-white',
+          compact ? 'text-[11px]' : 'text-sm',
+        )}
+      >
+        {item.name}
+        {item.isSelf && <span className="text-white/70"> (you)</span>}
+      </span>
+      {item.muted && (
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/50">
+          <MicOff className="h-3 w-3 text-white" aria-hidden="true" />
+        </span>
+      )}
+    </div>
+  );
 }
 
 interface Props {
@@ -252,8 +280,20 @@ export function CallStage({
 
     return (
       <div ref={containerRef} className={cn('relative h-full w-full', className)}>
+        {/* A soft wash behind the stage. Without it the portrait frame sits on a
+            flat block of call background and reads as a pasted-in rectangle. */}
         <div
-          className="flex h-full w-full items-center justify-center gap-6"
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(ellipse 58% 52% at 50% 44%, hsl(var(--call-surface-foreground) / 0.09), transparent 72%)',
+          }}
+        />
+
+        <div
+          data-testid="stage-row"
+          className="relative flex h-full w-full items-end justify-center gap-5 overflow-hidden"
           style={{
             paddingTop: reserveChrome ? metrics.headerInset : 0,
             paddingBottom: reserveChrome ? metrics.controlsInset : 0,
@@ -268,6 +308,7 @@ export function CallStage({
             style={{ aspectRatio: '9 / 16', maxWidth: '100%' }}
           >
             <StageVideoSurface item={primary} muted fit="contain" autoPip={!primary.isSelf} />
+            <StageNameChip item={primary} />
             <span
               key={swapTick}
               aria-hidden
@@ -278,19 +319,20 @@ export function CallStage({
             />
           </div>
 
-          {/* Secondary: docked beside the stage, same 9:16 shape, smaller.
-              Clicking it swaps the two, so the existing swap behaviour survives
-              the move from a draggable preview to a fixed panel. */}
+          {/* Secondary: docked beside the stage and bottom-aligned with it, so
+              the two share a baseline instead of the small panel floating in the
+              middle of the row. Clicking it swaps the two, which is how the old
+              draggable preview's tap-to-swap survives the move to a fixed panel. */}
           <button
             type="button"
             onClick={handleSwap}
             aria-label={`Show ${secondary.name} on the main stage`}
             className={cn(
-              'relative shrink-0 overflow-hidden rounded-xl border-2 bg-call transition-colors',
+              'group relative shrink-0 overflow-hidden rounded-xl border-2 bg-call shadow-xl transition-colors',
               secondary.speaking ? 'border-primary' : 'border-call-foreground/40',
               'hover:border-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
             )}
-            style={{ height: '42%', aspectRatio: '9 / 16' }}
+            style={{ height: '40%', aspectRatio: '9 / 16' }}
           >
             <StageVideoSurface
               item={secondary}
@@ -299,7 +341,8 @@ export function CallStage({
               fit="contain"
               autoPip={!secondary.isSelf}
             />
-            <span className="pointer-events-none absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white">
+            <StageNameChip item={secondary} compact />
+            <span className="pointer-events-none absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white transition-transform group-hover:scale-110">
               <ArrowLeftRight className="h-3 w-3" />
             </span>
           </button>
