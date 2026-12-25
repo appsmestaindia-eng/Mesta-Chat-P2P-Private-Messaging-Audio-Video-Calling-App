@@ -28,6 +28,7 @@ jobs:
           echo "::add-mask::$SERVICE_ROLE_KEY"
           docker exec $(docker ps -qf name=supabase_db) psql -U postgres -c "alter table public.messages disable trigger on_message_push" -c "select count(*) from pg_tables where schemaname='public'"
           ANON_KEY=$ANON_KEY SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY node .github/e2e/seed.mjs
+          docker exec $(docker ps -qf name=supabase_db) psql -U postgres -c "update public.profiles set email_verified = true"
           printf 'VITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_ANON_KEY=%s\n' "$ANON_KEY" > .env.production.local
       - run: pnpm install --frozen-lockfile && pnpm exec vite build && pnpm exec cap sync android
       - run: ./gradlew :app:assembleDebug --no-daemon -q
