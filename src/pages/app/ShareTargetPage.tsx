@@ -33,11 +33,8 @@ function initials(value: string): string {
 }
 
 /** The message_type enum has no audio member, so shared audio travels as a document. */
-/** HEIC photos cannot be drawn by Android's web view or most browsers. */
-const canPreview = (file: File) => file.type.startsWith('image/') && file.type !== 'image/heic';
-
 function typeFor(file: File): MessageType {
-  if (canPreview(file)) return 'image';
+  if (file.type.startsWith('image/')) return 'image';
   if (file.type.startsWith('video/')) return 'video';
   return 'document';
 }
@@ -148,7 +145,7 @@ export default function ShareTargetPage() {
   useEffect(() => {
     const next: Record<string, string> = {};
     for (const file of files) {
-      if (canPreview(file)) next[file.name] = URL.createObjectURL(file);
+      if (file.type.startsWith('image/')) next[file.name] = URL.createObjectURL(file);
     }
     setThumbs(next);
     return () => {
