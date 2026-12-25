@@ -20,7 +20,13 @@ android {
     def keystore = System.getenv("MESTA_KEYSTORE_FILE")
     if (keystore) {
         signingConfigs {
-            release { storeFile file(keystore); storePassword System.getenv("MESTA_KEYSTORE_PASSWORD"); keyAlias System.getenv("MESTA_KEY_ALIAS"); keyPassword System.getenv("MESTA_KEY_PASSWORD") } debug {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("MESTA_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("MESTA_KEY_ALIAS")
+                keyPassword System.getenv("MESTA_KEY_PASSWORD")
+            }
+            debug {
                 storeFile file(keystore)
                 storePassword System.getenv("MESTA_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("MESTA_KEY_ALIAS")
@@ -30,7 +36,8 @@ android {
     }
     buildTypes {
         release {
-            minifyEnabled false; if (keystore) { signingConfig signingConfigs.release }
+            minifyEnabled false
+            if (keystore) { signingConfig signingConfigs.release }
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
