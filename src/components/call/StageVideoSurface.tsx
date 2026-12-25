@@ -37,6 +37,7 @@ export function StageVideoSurface({
   muted = false,
   compact = false,
   autoPip = false,
+  fit,
   className,
 }: {
   item: StageVideoItem;
@@ -44,6 +45,12 @@ export function StageVideoSurface({
   compact?: boolean;
   /** Ask the browser to promote this video when the page hides. */
   autoPip?: boolean;
+  /**
+   * Override the object-fit. The desktop portrait stage contains, so a
+   * landscape camera feed is letterboxed instead of losing the top of a head.
+   * Left undefined, the compact rule below applies unchanged.
+   */
+  fit?: 'cover' | 'contain';
   className?: string;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -104,7 +111,13 @@ export function StageVideoSurface({
           // The primary stage fills the screen, so it covers rather than
           // letterboxes. Compact tiles keep contain: a 100px thumbnail cropped
           // to fill is worse than a small letterboxed one.
-          compact ? 'object-contain' : 'object-cover',
+          fit === 'contain'
+            ? 'object-contain'
+            : fit === 'cover'
+              ? 'object-cover'
+              : compact
+                ? 'object-contain'
+                : 'object-cover',
           'h-full w-full transition-opacity duration-200',
           showAvatar ? 'opacity-0' : 'opacity-100',
           item.isSelf && 'scale-x-[-1]',
