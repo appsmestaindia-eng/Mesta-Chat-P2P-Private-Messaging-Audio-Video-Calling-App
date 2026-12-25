@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+const U='http://localhost:54321', S=process.env.SERVICE_ROLE_KEY, K=process.env.ANON_KEY;
+const h={apikey:S,Authorization:'Bearer '+S,'Content-Type':'application/json'};
+const make=async(name)=>{const r=await fetch(U+'/auth/v1/admin/users',{method:'POST',headers:h,body:JSON.stringify({email:name+'@example.com',password:'Test-pass-123',email_confirm:true,user_metadata:{username:name,display_name:name[0].toUpperCase()+name.slice(1)}})});const j=await r.json();if(!j.id)throw new Error(JSON.stringify(j));
+ const s=await(await fetch(U+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:K,'Content-Type':'application/json'},body:JSON.stringify({email:name+'@example.com',password:'Test-pass-123'})})).json();return s;};
+const a=await make('asha'), b=await make('bala'), others=[];
+for(let i=0;i<12;i++) others.push((await make('friend'+i)).user.id);
+const rpc=async(s,f,p)=>{const r=await fetch(U+'/rest/v1/rpc/'+f,{method:'POST',headers:{apikey:K,Authorization:'Bearer '+s.access_token,'Content-Type':'application/json'},body:JSON.stringify(p)});const j=await r.json();if(!r.ok)throw new Error(f+JSON.stringify(j));return j;};
+const main=await rpc(a,'create_conversation',{p_type:'direct',p_title:'',p_member_ids:[b.user.id]});
+for(const id of others) await rpc(a,'create_conversation',{p_type:'direct',p_title:'',p_member_ids:[id]});
+const group=await rpc(b,'create_conversation',{p_type:'group',p_title:'Weekend trip',p_member_ids:[a.user.id]});
+fs.writeFileSync('seed.json',JSON.stringify({a,b,main,group}));console.log('SEED ok, 14 chats');
