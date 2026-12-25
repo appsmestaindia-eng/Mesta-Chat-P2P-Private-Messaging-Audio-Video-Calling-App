@@ -1,5 +1,5 @@
 import { playRecordCancel, playRecordStart, playRecordStop } from '@/lib/sounds';
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
   Camera,
   Clock,
@@ -39,6 +39,7 @@ import { sendMessage } from '@/services/api';
 import { scheduleMessage } from '@/services/chatTools';
 import { LocationShareDialog } from './LocationShareDialog';
 import { InAppCamera } from './InAppCamera';
+import { warmUpCamera } from '@/lib/cameraStream';
 import { encryptLocation, type LocationPayload } from '@/lib/location';
 import { MestaSendIcon } from '@/components/chat/MestaSendIcon';
 import { uploadEncryptedMedia } from '@/services/storage';
@@ -92,6 +93,7 @@ export function MessageComposer({
   const [attachOpen, setAttachOpen] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const closeCamera = useCallback(() => setCameraOpen(false), []);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const [sending, setSending] = useState(false);
   /** View Once: the next message can be opened exactly once. */
@@ -1045,6 +1047,7 @@ export function MessageComposer({
             variant="ghost"
             size="icon"
             className="h-12 w-12 shrink-0 rounded-full"
+            onPointerDown={() => warmUpCamera('environment')}
             onClick={() => setCameraOpen(true)}
             disabled={!keyAvailable || busy}
             aria-label="Open camera"
@@ -1120,7 +1123,7 @@ export function MessageComposer({
 
       <InAppCamera
         open={cameraOpen}
-        onClose={() => setCameraOpen(false)}
+        onClose={closeCamera}
         onCapture={(file) => void handleFiles([file])}
       />
 
