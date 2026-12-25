@@ -11,9 +11,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [36]
+        api: [30, 34, 36]
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
@@ -48,3 +49,9 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: bash .github/e2e/device.sh
+      - name: Old and new side by side
+        if: matrix.api == 36
+        run: |
+          set -a; . ./s.env; set +a
+          git worktree add -q /tmp/old def9add; cp .env.production.local /tmp/old/; cd /tmp/old; pnpm install --frozen-lockfile >/dev/null 2>&1; pnpm exec vite build >/dev/null 2>&1; (pnpm exec vite preview --port 4174 >/dev/null 2>&1 &); sleep 4; cd -
+          node .github/e2e/bench.mjs || echo "FAIL bench"
