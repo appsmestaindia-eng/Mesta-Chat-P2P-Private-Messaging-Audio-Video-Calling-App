@@ -89,7 +89,10 @@ export function MessageComposer({
   onSendFailed,
   autoFocus = false,
 }: MessageComposerProps) {
-  const [text, setText] = useState('');
+  // The box keeps its own text. A letter only redraws the buttons beside it when
+  // the box becomes empty or stops being empty.
+  const textRef = useRef('');
+  const [hasText, setHasText] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -165,16 +168,23 @@ export function MessageComposer({
     return () => window.clearTimeout(timer);
   }, [autoFocus]);
 
-  useEffect(() => {
+  const noteText = (value: string) => {
+    textRef.current = value;
+    setHasText(value.trim().length > 0);
     const el = textareaRef.current;
     if (!el) return;
-    const grew = text.length > measuredRef.current;
-    measuredRef.current = text.length;
-    // Measuring resizes the whole chat, so typing within a line skips it.
+    const grew = value.length > measuredRef.current;
+    measuredRef.current = value.length;
+    // Measuring lays out the whole chat again, so typing within a line skips it.
     if (grew && el.style.height && el.scrollHeight <= el.clientHeight) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
-  }, [text]);
+  };
+
+  const setText = (value: string) => {
+    if (textareaRef.current) textareaRef.current.value = value;
+    noteText(value);
+  };
 
   useEffect(() => {
     if (replyTo) textareaRef.current?.focus();
@@ -206,7 +216,7 @@ export function MessageComposer({
   const [scheduleAt, setScheduleAt] = useState('');
 
   const sendText = async () => {
-    const body = text.trim();
+    const body = textRef.current.trim();
     if (!body || !keyAvailable || !userId) return;
 
     if (peekMode) {
@@ -388,7 +398,7 @@ export function MessageComposer({
         : file.type.startsWith('video/')
           ? 'video'
           : 'document';
-      setCaption(text);
+      setCaption(textRef.current);
       setPendingMedia({ file, url: URL.createObjectURL(file), type: msgType });
     } else if (small.length > 1) {
       void sendMany(small);
@@ -617,13 +627,13 @@ export function MessageComposer({
   };
 
   const insertEmoji = (emoji: string) => {
-    setText((prev) => `${prev}${emoji}`);
+    setText(`${textRef.current}${emoji}`);
     setEmojiOpen(false);
     textareaRef.current?.focus();
   };
 
   const busy = sending || uploading;
-  const canSend = keyAvailable && text.trim().length > 0 && !busy;
+  const canSend = keyAvailable && hasText && !busy;
 
   /**
    * A location is an ordinary E2EE message: the payload is encrypted with the
@@ -850,7 +860,7 @@ export function MessageComposer({
 
       {(recording || pendingVoice) && (
         <div className="flex flex-wrap items-center gap-3 border-b border-border bg-secondary px-4 py-2.5 md:px-6">
-          {text.trim().length > 0 && !recording && (
+          {hasText && !recording && (
           <Button
             type="button"
             size="icon"
@@ -949,7 +959,7 @@ export function MessageComposer({
           onChange={(event) => void handleFile(event)}
         />
 
-        {text.trim().length === 0 && (
+        {!hasText && (
           <>
             <Popover open={attachOpen} onOpenChange={setAttachOpen}>
               <PopoverTrigger asChild>
@@ -1047,8 +1057,8 @@ export function MessageComposer({
 
         <Textarea
           ref={textareaRef}
-          value={text}
-          onChange={(event) => setText(event.target.value)}
+          defaultValue=""
+          onChange={(event) => noteText(event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={keyAvailable ? 'Write a message…' : 'Waiting for the encryption key…'}
           rows={1}
@@ -1059,7 +1069,7 @@ export function MessageComposer({
           )}
         />
 
-        {text.trim().length === 0 && !recording && (
+        {!hasText && !recording && (
           <Button
             type="button"
             variant="ghost"
@@ -1083,7 +1093,7 @@ export function MessageComposer({
           >
             <Square className="h-4 w-4" />
           </Button>
-        ) : text.trim().length > 0 ? (
+        ) : hasText ? (
           <Button
             type="button"
             size="icon"
@@ -1120,9 +1130,9 @@ export function MessageComposer({
       <ScheduleMessageDialog
         open={scheduleOpen}
         onOpenChange={setScheduleOpen}
-        preview={text}
+        preview={scheduleOpen ? textRef.current : ''}
         onConfirm={async (when) => {
-          const body = text.trim();
+          const body = textRef.current.trim();
           if (!body) return;
           const { ciphertext, iv } = await encryptMessage(conversationId, body);
           await createScheduledMessage({
