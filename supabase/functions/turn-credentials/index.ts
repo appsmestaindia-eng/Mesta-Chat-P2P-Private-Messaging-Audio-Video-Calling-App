@@ -10,6 +10,8 @@
 //   username   = "<expiry-unix-seconds>:<user-id>"
 //   credential = base64(HMAC-SHA1(secret, username))
 //
+// Cloudflare can be used instead: see cloudflare.ts.
+//
 // Required environment:
 //   TURN_HOST          relay hostname, e.g. turn.example.com
 //   TURN_SECRET        the shared secret configured on the TURN server
@@ -18,6 +20,7 @@
 //   TURN_TLS_PORT      TURNS port, default 5349
 //   TURN_TTL_SECONDS   credential lifetime, default 3600
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { CLOUDFLARE_HOST, cloudflareRelay, type Relay } from './cloudflare.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -106,6 +109,27 @@ Deno.serve(async (req) => {
   const hostValid = HOST_PATTERN.test(host);
   const configured = hostValid && secret.length >= 16;
 
+  // Cloudflare comes first when its key is set. If it fails, a configured
+  // TURN_HOST still serves the call.
+  const cfKey = (Deno.env.get('CLOUDFLARE_TURN_KEY_ID') ?? '').trim();
+  const cfToken = (Deno.env.get('CLOUDFLARE_TURN_API_TOKEN') ?? '').trim();
+  let relay: Relay | null = null;
+  let cfProblem: string | null = null;
+  // The app keeps these for as long as they last, and a relayed call stops when
+  // they expire. Cloudflare allows at most 48 hours.
+  const cfTtl = envInt('TURN_TTL_SECONDS', 86_400);
+  const cfExpiresAt = Math.floor(Date.now() / 1000) + cfTtl;
+  if (cfKey && cfToken) {
+    try {
+      relay = await cloudflareRelay(cfKey, cfToken, cfTtl);
+    } catch (error) {
+      cfProblem = error instanceof Error ? error.message : 'Cloudflare failed.';
+      console.error('cloudflare turn', cfProblem);
+    }
+  } else if (cfKey || cfToken) {
+    cfProblem = `${cfKey ? 'CLOUDFLARE_TURN_API_TOKEN' : 'CLOUDFLARE_TURN_KEY_ID'} is not set.`;
+  }
+
   // Status is an admin-only readiness report. It never returns the secret, only
   // whether one exists and which transports the host will serve.
   if (mode === 'status') {
@@ -117,6 +141,18 @@ Deno.serve(async (req) => {
       .maybeSingle();
     if (!profile?.is_super_admin) return json({ error: 'Not permitted.' }, 403);
 
+    if (relay) {
+      return json({
+        configured: true,
+        host: CLOUDFLARE_HOST,
+        secretPresent: true,
+        secretLongEnough: true,
+        ttlSeconds: cfTtl,
+        transports: relay.urls,
+        problems: [],
+      });
+    }
+
     return json({
       configured,
       host: hostValid ? host : null,
@@ -125,12 +161,24 @@ Deno.serve(async (req) => {
       ttlSeconds: ttl,
       transports: configured ? buildUrls(host, port, tlsPort) : null,
       problems: [
+        ...(cfProblem ? [cfProblem] : []),
         ...(hostValid ? [] : ['TURN_HOST is missing or is not a bare hostname.']),
         ...(secret.length === 0 ? ['TURN_SECRET is not set.'] : []),
         ...(secret.length > 0 && secret.length < 16
           ? ['TURN_SECRET is shorter than 16 characters. Use the full shared secret.']
           : []),
       ],
+    });
+  }
+
+  if (relay) {
+    const { urls, username, credential } = relay;
+    return json({
+      configured: true,
+      expiresAt: cfExpiresAt,
+      ttlSeconds: cfTtl,
+      transports: urls,
+      iceServers: [urls.udp, urls.tcp, urls.tls].map((item) => ({ urls: item, username, credential })),
     });
   }
 
