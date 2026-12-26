@@ -72,6 +72,6 @@ const types=()=>got.map(m=>m.data.type).join();
 for(let n=1;n<=2;n++){const t1=top().slice(0,110);if(n===3){adb(`shell am start -n ${P}/.MainActivity`);await sleep(3000);adb('shell input keyevent HOME');await sleep(1500)}if(n===6){adb('shell input keyevent SLEEP');await sleep(2500)}if(n===7){adb('shell input keyevent WAKEUP');adb('shell wm dismiss-keyguard');await sleep(1500);adb('shell input keyevent HOME');await sleep(1000)}
  const c=got.length;const [id]=await dial();const w=await until(async()=>ringing()||/IncomingCall/.test(top()),7000);shot('r'+n);
  say('ring',n,'after',w,'before',t1,'now',top().slice(0,110),'pushes',got.length-c,JSON.stringify(got[got.length-1]?.data).slice(0,260));
-if(n<3){say('events',n,adb('logcat -b events -d').split('\n').filter(l=>l.includes('mestatech')&&/notification_|am_pause|am_resume|am_proc|wm_(on_|set_res|pause|resume|stop)|freeze|am_kill/.test(l)).slice(-28).map(l=>l.slice(6,18)+' '+l.slice(31,230)).join(' ## '));say('main',n,adb('logcat -d').split('\n').filter(l=>/TestPush|Broadcast (record|of)|NotificationService.*mesta|mestatech.*(notif|Toast)|Bad notification|not allowed|Suppress/i.test(l)).slice(-12).map(l=>l.slice(6,260)).join(' ## '));say('status',await js('MestaNative.pushStatus()'))}
+{const l=adb('logcat -d').split('\n');const k=l.findIndex(x=>/Cannot fix notification/.test(x));say('dropped by Android',k>=0,k>=0?l.slice(k,k+3).map(x=>x.slice(31,220)).join(' ## '):'');ok('10 call '+n+' rings',w>=0,w+' ms')}
  await hang();adb('shell input keyevent HOME')}
 process.exit(0);
