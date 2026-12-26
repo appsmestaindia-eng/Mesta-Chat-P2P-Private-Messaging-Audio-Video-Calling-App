@@ -77,7 +77,7 @@ const kill=async()=>{const old=B;const c=await br.newCDPSession(old);c.send('Pag
 const ghas=(t)=>js(has(t));
 const clear=async()=>{PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(4500)};
 const group1=async(n,kind='video')=>{await go('/app/chats/'+ours);await until(()=>ghas('Start group '+kind+' call'),15000);await sleep(1000);await js(btn('Start group '+kind+' call'));
- try{await B.getByRole('button',{name:'Join',exact:true}).first().click({timeout:30000})}catch(e){shot('nogroup'+n);await B.screenshot({path:`${D}/web_nogroup${n}.png`});say('B',String(e).slice(0,300),(await B.evaluate('document.body.innerText')).slice(-400).replace(/\n/g,' / '));say('A',(await js('document.body.innerText.slice(-400)')));return false}
+ try{if(await until(()=>ghas('Leave'),15000)<0)throw new Error('phone did not start it');await B.goto('http://localhost:4173/app/chats/'+ours);await B.locator('button[aria-label="Start group '+kind+' call"]').click({timeout:30000});await B.getByRole('button',{name:'Leave',exact:true}).waitFor({timeout:20000})}catch(e){shot('nogroup'+n);await B.screenshot({path:`${D}/web_nogroup${n}.png`});say('B',String(e).slice(0,300),(await B.evaluate('document.body.innerText')).slice(-400).replace(/\n/g,' / '));say('A',(await js('document.body.innerText.slice(-400)')));return false}
  if(await until(()=>ghas('Share your screen'),20000)<0){shot('nogroup'+n);return false}
  const linked=await until(()=>B.evaluate(`[...document.querySelectorAll('video')].some(v=>v.videoWidth>0)`),30000);await sleep(2500);await js(btn('Share your screen'));await allow();const on=await until(()=>ghas('Stop sharing your screen'),8000)>=0;await sleep(4000);
  say('group',n,'service',svc(),'virtual display',vd(),'projection',proj(),'notification',note(),'connected',linked,'website video',await B.evaluate(`[...document.querySelectorAll('video')].map(v=>v.videoWidth+'x'+v.videoHeight).join()`));await B.screenshot({path:`${D}/web_g${n}.png`});shot('g'+n);return on&&svc()&&vd()};
@@ -90,6 +90,7 @@ on=await group1('net');net(false);good('group video: network drops, nobody taps 
 on=await group1('crash');await kill();good('group video: the other device dies',on,await free(30000),30000);await js(btn('Leave'));await clear();await freshB();
 on=await group1('audio','voice');await js(btn('Leave'));good('group voice: I leave',on,await free(),4000);await clear();
 // one to one
+await B.goto('http://localhost:4173/app/chats/'+main);await sleep(3000);
 on=await call('net');say('virtual display',vd(),'notification',note());net(false);good('one to one: network drops, nobody taps anything',on,await free(),25000);shot('after_net');
 say('call after the drop, still open:',await ghas('End call'));net(true);await sleep(9000);await js(btn('End call'));await clear();await B.reload();await sleep(4000);
 on=await call('crash');await kill();good('one to one: the other device dies',on,await free(30000),30000);await js(btn('End call'));await clear();await freshB();
