@@ -157,6 +157,16 @@ final class ChatNotifications {
                     0, "Reply", ReplyService.intent(context, chatId))
                 .addRemoteInput(new RemoteInput.Builder(ReplyService.REPLY_KEY).setLabel("Reply").build())
                 .build());
+            builder.addAction(new NotificationCompat.Action.Builder(
+                    0, "Mark as read", ReplyService.actionIntent(context, chatId, "read"))
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                .setShowsUserInterface(false)
+                .build());
+            builder.addAction(new NotificationCompat.Action.Builder(
+                    0, "Mute", ReplyService.actionIntent(context, chatId, "mute"))
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MUTE)
+                .setShowsUserInterface(false)
+                .build());
         }
         Notification notification = builder.build();
         context.getSystemService(NotificationManager.class).notify(tag(chatId), 0, notification);

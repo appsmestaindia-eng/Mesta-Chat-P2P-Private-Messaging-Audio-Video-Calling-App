@@ -35,7 +35,7 @@ import {
 } from '@/services/api';
 import type { Call, CallType } from '@/types/types';
 import { useAuth } from './AuthContext';
-import { DEFAULT_ICE, loadIceServers } from '@/lib/iceServers';
+import { DEFAULT_ICE, iceServersForCall, loadIceServers } from '@/lib/iceServers';
 import { SCREEN_SHARE_CONSTRAINTS } from '@/lib/screenShare';
 
 export type CallPhase = 'idle' | 'outgoing' | 'incoming' | 'connecting' | 'active' | 'ended';
@@ -395,6 +395,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const joinChannel = useCallback(
     async (callId: string) => {
       if (channelRef.current) await supabase.removeChannel(channelRef.current);
+      iceServersRef.current = await iceServersForCall(iceServersRef.current);
       // Private channel: Realtime checks realtime.messages RLS, so only the
       // participants of this call can read or write its signaling.
       await ensureRealtimeAuth();

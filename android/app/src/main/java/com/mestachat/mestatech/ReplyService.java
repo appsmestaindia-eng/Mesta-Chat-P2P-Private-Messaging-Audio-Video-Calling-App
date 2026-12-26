@@ -20,13 +20,16 @@ import android.webkit.WebViewClient;
 import androidx.core.app.NotificationCompat;
 import androidx.webkit.WebViewAssetLoader;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Sends a reply typed into a notification. Nothing comes to the screen: an app
+ * Sends a reply typed into a notification, and carries out its "Mark as read"
+ * and "Mute" buttons. Nothing comes to the screen: an app
  * that is already running sends it from the background, and with the app closed
  * a page without a window (reply.html) does the same work.
  */
@@ -37,6 +40,10 @@ public class ReplyService extends Service {
     /** A page frozen in the background gets this long before the other one takes over. */
     private static final long PAGE_MS = 6_000;
     private static final long LIMIT_MS = 45_000;
+
+    private static final long MUTE_MS = 8 * 60 * 60 * 1000L;
+    /** Buttons whose work is not confirmed yet. Used on the main thread only. */
+    private static final Set<String> ACTIONS = new HashSet<>();
 
     private static ReplyService running;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -56,6 +63,24 @@ public class ReplyService extends Service {
             : PendingIntent.getService(context, 0, intent, flags);
     }
 
+    static PendingIntent actionIntent(Context context, String chatId, String action) {
+        Intent intent = new Intent(context, ReplyService.class)
+            .setData(Uri.parse("mesta://" + action + "/" + Uri.encode(chatId)))
+            .putExtra("chat", chatId)
+            .putExtra("action", action);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ? PendingIntent.getForegroundService(context, 0, intent, flags)
+            : PendingIntent.getService(context, 0, intent, flags);
+    }
+
+    static void actionFinished(String id) {
+        // Both pages may report the same one; the first counts.
+        new Handler(Looper.getMainLooper()).post(() -> {
+            if (ACTIONS.remove(id)) finished();
+        });
+    }
+
     /** Called on the main thread once a reply was sent or given up. */
     static void finished() {
         ReplyService service = running;
@@ -70,7 +95,12 @@ public class ReplyService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         running = this;
-        goForeground();
+        String action = intent == null ? null : intent.getStringExtra("action");
+        goForeground(action == null ? "Sending your reply" : "Updating the chat");
+        if (action != null) {
+            startAction(action, intent.getStringExtra("chat"));
+            return START_NOT_STICKY;
+        }
         Bundle input = intent == null ? null : RemoteInput.getResultsFromIntent(intent);
         CharSequence typed = input == null ? null : input.getCharSequence(REPLY_KEY);
         String chatId = intent == null ? null : intent.getStringExtra("chat");
@@ -109,12 +139,46 @@ public class ReplyService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void goForeground() {
+    private void startAction(String action, String chatId) {
+        String id = UUID.randomUUID().toString();
+        String payload;
+        try {
+            JSONObject json = new JSONObject().put("id", id).put("action", action).put("conversationId", chatId);
+            // The phone reacts at once; the server follows.
+            if ("mute".equals(action)) {
+                long until = System.currentTimeMillis() + MUTE_MS;
+                MestaBridge.muteChat(this, chatId, until);
+                json.put("until", until);
+            }
+            payload = json.toString();
+        } catch (JSONException e) {
+            if (waiting == 0) stopSelf();
+            return;
+        }
+        ChatNotifications.clear(this, chatId);
+        waiting++;
+        ACTIONS.add(id);
+        MestaBridge.queueAction(this, "chat", payload);
+        if (MainActivity.hasPage()) {
+            MainActivity.emit("mesta:native-action");
+            handler.postDelayed(() -> {
+                if (!ACTIONS.contains(id)) return;
+                MestaBridge.queueAction(this, "chat", payload);
+                openPage();
+            }, PAGE_MS);
+        } else {
+            openPage();
+        }
+        handler.removeCallbacks(limit);
+        handler.postDelayed(limit, LIMIT_MS);
+    }
+
+    private void goForeground(String title) {
         NotificationChannels.create(this);
         android.app.Notification note = new NotificationCompat.Builder(this, NotificationChannels.REPLY)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(NotificationChannels.BRAND)
-            .setContentTitle("Sending your reply")
+            .setContentTitle(title)
             .setSilent(true)
             .build();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

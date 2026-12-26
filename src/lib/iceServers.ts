@@ -101,25 +101,33 @@ export function resolveIceServers(
   return cellular ? [...relays, ...DEFAULT_ICE] : [...DEFAULT_ICE, ...relays];
 }
 
-let cached: Promise<RTCIceServer[]> | null = null;
+let settingsCache: Record<string, unknown> | null = null;
 
 /**
- * Load and resolve the ICE configuration once per session. Callers await this
- * before constructing a peer connection, so a slow settings fetch can never
- * leave a call with STUN only.
+ * Load and resolve the ICE configuration. Asked for again before every call:
+ * relay credentials expire, and an app opened before signing in got none. Only
+ * what is still valid is reused, so this is normally instant.
  */
-export function loadIceServers(force = false): Promise<RTCIceServer[]> {
-  if (!cached || force) {
-    cached = Promise.all([
-      fetchSettings().catch(() => ({}) as Record<string, unknown>),
-      loadEphemeralTurnServers(),
-    ])
-      .then(([settings, ephemeral]) => resolveIceServers(settings, ephemeral))
-      .catch(() => DEFAULT_ICE);
-  }
-  return cached;
+export async function loadIceServers(): Promise<RTCIceServer[]> {
+  const [settings, ephemeral] = await Promise.all([
+    settingsCache ??
+      fetchSettings().then(
+        (rows) => (settingsCache = rows),
+        () => ({}) as Record<string, unknown>,
+      ),
+    loadEphemeralTurnServers(),
+  ]);
+  return resolveIceServers(settings, ephemeral);
+}
+
+/** For the start of a call, which must not hang on a slow answer. */
+export function iceServersForCall(known: RTCIceServer[], waitMs = 4000): Promise<RTCIceServer[]> {
+  return Promise.race([
+    loadIceServers().catch(() => known),
+    new Promise<RTCIceServer[]>((resolve) => setTimeout(() => resolve(known), waitMs)),
+  ]);
 }
 
 export function resetIceServerCache(): void {
-  cached = null;
+  settingsCache = null;
 }

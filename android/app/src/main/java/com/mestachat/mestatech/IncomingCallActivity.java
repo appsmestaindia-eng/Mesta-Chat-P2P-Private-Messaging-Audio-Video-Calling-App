@@ -3,8 +3,12 @@ package com.mestachat.mestatech;
 import android.app.Activity;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,6 +18,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -22,6 +27,8 @@ public class IncomingCallActivity extends Activity {
 
     private static IncomingCallActivity current;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private TextView status;
+    private BroadcastReceiver unlocked;
 
     @Override
     @SuppressWarnings("deprecation")
@@ -56,8 +63,10 @@ public class IncomingCallActivity extends Activity {
         root.setBackgroundColor(Color.rgb(15, 15, 15));
         root.setPadding(dp(24), dp(96), dp(24), dp(48));
 
+        root.addView(logo());
         root.addView(label(intent.getStringExtra("title"), 30, Color.WHITE));
-        root.addView(label(intent.getStringExtra("body"), 16, Color.LTGRAY));
+        status = label(intent.getStringExtra("body"), 16, Color.LTGRAY);
+        root.addView(status);
         View space = new View(this);
         root.addView(space, new LinearLayout.LayoutParams(1, 0, 1f));
 
@@ -90,16 +99,56 @@ public class IncomingCallActivity extends Activity {
             .putExtra("tag", tag)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         KeyguardManager keyguard = getSystemService(KeyguardManager.class);
-        if (unlock && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && keyguard.isKeyguardLocked()) {
-            keyguard.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
-                @Override
-                public void onDismissSucceeded() {
-                    startActivity(action);
-                    finish();
-                }
-            });
+        if (unlock && (keyguard.isKeyguardLocked() || keyguard.isDeviceLocked())) {
+            unlockThen(keyguard, action);
             return;
         }
+        startActivity(action);
+        finish();
+    }
+
+    /** The call opens behind the lock screen otherwise, where nobody sees it. */
+    private void unlockThen(KeyguardManager keyguard, Intent action) {
+        status.setText("Unlock your phone to answer");
+        // Typing a PIN takes a moment; the ringing time must not cut it short.
+        handler.removeCallbacksAndMessages(null);
+        handler.postDelayed(this::finish, 60_000);
+
+        // Some phones never answer the request below, but all report the unlock.
+        if (unlocked != null) unregisterReceiver(unlocked);
+        unlocked = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                answer(action);
+            }
+        };
+        registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_PRESENT));
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            showUnlockScreen();
+            return;
+        }
+        keyguard.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+            @Override
+            public void onDismissSucceeded() {
+                answer(action);
+            }
+
+            @Override
+            public void onDismissError() {
+                if (keyguard.isKeyguardLocked()) showUnlockScreen();
+                else answer(action);
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void showUnlockScreen() {
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+    }
+
+    private void answer(Intent action) {
+        if (isFinishing()) return;
         startActivity(action);
         finish();
     }
@@ -124,8 +173,26 @@ public class IncomingCallActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (unlocked != null) unregisterReceiver(unlocked);
+        unlocked = null;
         if (current == this) current = null;
         super.onDestroy();
+    }
+
+    /** The Mesta mark on a white disc, as on the home screen. */
+    private ImageView logo() {
+        ImageView view = new ImageView(this);
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(Color.WHITE);
+        view.setBackground(disc);
+        view.setImageResource(R.mipmap.ic_launcher_foreground);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setContentDescription("Mesta Chat");
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(112), dp(112));
+        params.bottomMargin = dp(20);
+        view.setLayoutParams(params);
+        return view;
     }
 
     private TextView label(String text, int size, int color) {

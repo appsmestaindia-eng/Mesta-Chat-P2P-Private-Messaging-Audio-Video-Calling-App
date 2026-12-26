@@ -26,7 +26,7 @@ import { GroupCallEngine, type GroupCallType, type GroupParticipant } from '@/li
 import { notifyCategory } from '@/lib/push';
 import { useAuth } from './AuthContext';
 import type { CallType } from '@/types/types';
-import { DEFAULT_ICE, loadIceServers } from '@/lib/iceServers';
+import { DEFAULT_ICE, iceServersForCall, loadIceServers } from '@/lib/iceServers';
 
 export type GroupCallPhase = 'idle' | 'connecting' | 'active' | 'ended';
 
@@ -104,12 +104,9 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
     setPhase(next);
   };
 
-  // The engine must not be built before this resolves: reading iceServersRef
-  // while the fetch is still in flight silently dropped TURN and left the call
-  // with STUN only, which fails on mobile networks.
-  const iceReadyRef = useRef<Promise<void> | null>(null);
+  // Warmed up here; `attach` asks again, so a call never starts without the relay.
   useEffect(() => {
-    iceReadyRef.current = loadIceServers().then((servers) => {
+    void loadIceServers().then((servers) => {
       iceServersRef.current = servers;
     });
   }, []);
@@ -178,7 +175,7 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
         );
       })().catch(() => undefined);
 
-      await iceReadyRef.current;
+      iceServersRef.current = await iceServersForCall(iceServersRef.current);
       const engine = new GroupCallEngine({
         groupCallId: row.id,
         selfId: user.id,

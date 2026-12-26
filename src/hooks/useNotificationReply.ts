@@ -1,3 +1,4 @@
+import { type ChatAction, runChatAction } from '@/lib/chatAction';
 import { useEffect } from 'react';
 import { toast } from 'sonner';
 import { sendReply } from '@/lib/sendReply';
@@ -127,6 +128,7 @@ export function useNotificationReply(): void {
         new MessageEvent('message', { data: { ...payload, type: 'mesta:notification-reply' } }),
       );
     });
+    const offActions = onNativeAction('chat', (payload) => void runChatAction(payload as unknown as ChatAction));
     window.addEventListener('online', onOnline);
 
     // A reply that arrived while the page was still booting is drained here.
@@ -134,6 +136,7 @@ export function useNotificationReply(): void {
 
     return () => {
       offNative();
+      offActions();
       navigator.serviceWorker?.removeEventListener('message', handle);
       window.removeEventListener('online', onOnline);
       if (retryTimer) clearInterval(retryTimer);

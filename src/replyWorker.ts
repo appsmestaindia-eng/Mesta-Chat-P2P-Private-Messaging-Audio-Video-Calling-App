@@ -1,10 +1,12 @@
 import { supabase } from '@/db/supabase';
 import { bridge, reportReply } from '@/lib/androidApp';
+import { type ChatAction, runChatAction } from '@/lib/chatAction';
 import { ensureDevice } from '@/lib/e2ee';
 import { sendReply, type NotificationReply } from '@/lib/sendReply';
 
 /**
- * Sends replies typed into a notification while the app is closed. It has no
+ * Sends replies typed into a notification, and carries out its "Mark as read"
+ * and "Mute" buttons, while the app is closed. It has no
  * screen: the Android service loads it, waits for the result and drops it. The
  * encryption keys live in this origin's storage, which is why it is a page.
  */
@@ -27,6 +29,14 @@ async function deliver(reply: NotificationReply): Promise<void> {
   throw failure;
 }
 
+async function runActions(): Promise<void> {
+  for (;;) {
+    const raw = bridge()?.takeAction?.('chat');
+    if (!raw) return;
+    await runChatAction(JSON.parse(raw) as ChatAction);
+  }
+}
+
 async function run(): Promise<void> {
   for (;;) {
     const raw = bridge()?.takeAction?.('reply');
@@ -44,5 +54,9 @@ async function run(): Promise<void> {
   }
 }
 
-(window as unknown as { __mestaReplies?: () => void }).__mestaReplies = () => void run();
+(window as unknown as { __mestaReplies?: () => void }).__mestaReplies = () => {
+  void run();
+  void runActions();
+};
 void run();
+void runActions();
