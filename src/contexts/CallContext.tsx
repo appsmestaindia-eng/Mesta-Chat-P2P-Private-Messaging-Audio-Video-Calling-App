@@ -21,6 +21,7 @@ import { canShareScreen } from '@/lib/capabilities';
 import { notifyCategory } from '@/lib/push';
 import { reportCall } from '@/lib/callActivity';
 import { finishOnServer } from '@/lib/finishCall';
+import { watchShare } from '@/lib/shareWatch';
 import { ensureRealtimeAuth } from '@/lib/realtimeAuth';
 import { playCallEvent, playIncomingCall, playRingback, stopSounds } from '@/lib/sounds';
 import { keepScreenAwake, releaseScreenAwake } from '@/lib/wakeLock';
@@ -778,6 +779,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [sharing, call?.id, cleanup]);
+
+  // The network dropped, or the other phone died without hanging up.
+  useEffect(() => {
+    if (!sharing) return;
+    return watchShare(
+      () => Array.from(connectionsRef.current.values()).some((pc) => pc.connectionState === 'connected'),
+      () => void stopScreenShare(),
+      { wasConnected: true },
+    );
+  }, [sharing, stopScreenShare]);
 
   // Ringtone for the receiver, ringback for the caller. Both stop the moment
   // the call is answered, declined, cancelled or disconnected.

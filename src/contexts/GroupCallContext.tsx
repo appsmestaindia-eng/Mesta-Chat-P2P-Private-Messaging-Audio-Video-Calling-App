@@ -1,4 +1,5 @@
 import { reportCall } from '@/lib/callActivity';
+import { watchShare } from '@/lib/shareWatch';
 import { keepScreenAwake, releaseScreenAwake } from '@/lib/wakeLock';
 import {
   createContext,
@@ -461,6 +462,19 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [screenSharing, call?.id, phase, teardown]);
+
+  // The network dropped, or everyone else is gone without a word.
+  useEffect(() => {
+    if (!screenSharing) return;
+    return watchShare(
+      () => engineRef.current?.isConnected ?? false,
+      () => {
+        const engine = engineRef.current;
+        if (engine?.isScreenSharing) void engine.toggleScreenShare();
+        setScreenSharing(false);
+      },
+    );
+  }, [screenSharing]);
 
   const isHost = Boolean(call && user && call.created_by === user.id);
 

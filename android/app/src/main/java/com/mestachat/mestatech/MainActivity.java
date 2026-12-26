@@ -304,6 +304,8 @@ public class MainActivity extends BridgeActivity {
         Uri link = intent.getData();
         if (!Intent.ACTION_VIEW.equals(intent.getAction()) || link == null
             || !"chat.mesta.in".equals(link.getHost()) || link.getEncodedPath() == null) return;
+        // The bare address opens the app where it is, like its icon does.
+        if (link.getEncodedPath().length() < 2) return;
         String url = link.getEncodedPath()
             + (link.getEncodedQuery() == null ? "" : "?" + link.getEncodedQuery())
             + (link.getEncodedFragment() == null ? "" : "#" + link.getEncodedFragment());
@@ -391,7 +393,8 @@ public class MainActivity extends BridgeActivity {
             return;
         }
         WebView webView = activity.getBridge().getWebView();
-        webView.post(() -> webView.evaluateJavascript("typeof window.__mestaFrame === 'function'",
+        webView.post(() -> webView.evaluateJavascript("typeof window.__mestaFrame === 'function'"
+            + " && (!window.__mestaShareCheck || window.__mestaShareCheck())",
             value -> answer.onReceiveValue("true".equals(value))));
     }
 

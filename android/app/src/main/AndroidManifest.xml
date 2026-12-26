@@ -43,6 +43,11 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <!-- The home page, which is what a search result opens -->
+                <data android:scheme="https" android:host="chat.mesta.in" android:path="" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:path="/" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:path="/login" />
+                <data android:scheme="https" android:host="chat.mesta.in" android:path="/register" />
                 <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/app" />
                 <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/chat/" />
                 <data android:scheme="https" android:host="chat.mesta.in" android:pathPrefix="/join/" />

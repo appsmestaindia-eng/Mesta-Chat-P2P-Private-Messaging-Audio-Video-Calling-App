@@ -113,11 +113,14 @@ public class ScreenCaptureService extends Service {
      * went away without doing so, sharing ends here within seconds.
      */
     private void checkPage() {
-        MainActivity.usesSharedScreen(used -> {
-            unused = used ? 0 : unused + 1;
-            if (unused >= 2) stopSelf();
-            else main.postDelayed(check, CHECK_MS);
-        });
+        if (unused >= 2) {
+            stopSelf();
+            return;
+        }
+        // Counted before asking: a page that hangs or crashed never answers.
+        unused++;
+        MainActivity.usesSharedScreen(used -> unused = used ? 0 : 2);
+        main.postDelayed(check, CHECK_MS);
     }
 
     /** The app was swiped away from the recent apps. */
@@ -153,10 +156,16 @@ public class ScreenCaptureService extends Service {
     public void onDestroy() {
         main.removeCallbacksAndMessages(null);
         if (display != null) display.release();
-        if (reader != null) reader.close();
         if (projection != null) projection.stop();
-        if (thread != null) thread.quitSafely();
+        if (thread != null) {
+            // On its own thread, so a frame in progress is not cut off.
+            if (reader != null) new Handler(thread.getLooper()).post(reader::close);
+            thread.quitSafely();
+        }
+        display = null;
         projection = null;
+        thread = null;
+        reader = null;
         MainActivity.emit("mesta:screen-stopped");
         super.onDestroy();
     }
