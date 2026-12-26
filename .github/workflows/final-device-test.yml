@@ -11,9 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [33]
-        suite: [link2]
-        n: [1, 2, 3]
+        include:
+          - { api: 27, suite: old, sim: 0, arch: x86 }
+          - { api: 27, suite: old, sim: 1, arch: x86 }
+          - { api: 33, suite: note, sim: 0, arch: x86_64 }
+          - { api: 33, suite: note, sim: 1, arch: x86_64 }
+          - { api: 36, suite: note, sim: 0, arch: x86_64 }
+          - { api: 36, suite: note, sim: 1, arch: x86_64 }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -34,6 +38,11 @@ jobs:
           docker exec $(docker ps -qf name=supabase_db) psql -U postgres -c "update public.profiles set email_verified = true"
           printf 'VITE_SUPABASE_URL=http://localhost:54321\nVITE_SUPABASE_ANON_KEY=%s\n' "$ANON_KEY" > .env.production.local
       - run: pnpm install --frozen-lockfile && pnpm exec vite build && pnpm exec cap sync android
+      - name: A phone that ignores the unlock request
+        if: matrix.sim == 1
+        run: |
+          F=android/app/src/main/java/com/mestachat/mestatech/IncomingCallActivity.java
+          sed -i 's/^        askForUnlock(keyguard);$//' $F; ! grep -n '^        askForUnlock' $F
       - run: ./gradlew :app:assembleDebug --no-daemon -q
         working-directory: android
       - run: |
@@ -44,11 +53,12 @@ jobs:
       - uses: reactivecircus/android-emulator-runner@v2
         env:
           SUITE: ${{ matrix.suite }}
+          SIM: ${{ matrix.sim }}
           APK: android/app/build/outputs/apk/debug/app-debug.apk
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
-          arch: x86_64
+          arch: ${{ matrix.arch }}
           profile: pixel_6
           disable-animations: true
           script: bash .github/e2e/device.sh
