@@ -256,6 +256,7 @@ export function ImageViewer({ open, images, initialIndex = 0, onClose }: Props) 
         setDownloadPct(total > 0 ? Math.round((sent / total) * 100) : 0);
       });
       if (outcome.kind === 'failed') setError(outcome.message);
+      if (outcome.kind === 'native') toast.success(`Saved to ${outcome.location}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The download failed.');
     } finally {

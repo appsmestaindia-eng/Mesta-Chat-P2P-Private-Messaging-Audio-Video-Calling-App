@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Download, FileText, Loader2, Lock, Mic, Play } from 'lucide-react';
 import { downloadEncryptedMedia } from '@/services/storage';
+import { saveWithStatus } from '@/lib/saveWithStatus';
+import { SaveFileButton } from '@/components/chat/SaveFileButton';
 import { ImageViewer } from '@/components/chat/ImageViewer';
 import { cn } from '@/lib/utils';
 
@@ -61,6 +63,8 @@ export function EncryptedMedia({
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [percent, setPercent] = useState<number | null>(null);
+  const [saving, setSaving] = useState<number | null>(null);
   const urlRef = useRef<string | null>(null);
   const blobRef = useRef<Blob | null>(null);
   const autoOpenRef = useRef(false);
@@ -99,9 +103,12 @@ export function EncryptedMedia({
       return;
     }
     setStatus('loading');
+    setPercent(null);
     setError(null);
     try {
-      const blob = await downloadEncryptedMedia(conversationId, path, iv);
+      const blob = await downloadEncryptedMedia(conversationId, path, iv, undefined, (value) => {
+        if (mountedRef.current) setPercent(value);
+      });
       const typed = new Blob([blob], { type: mime || 'application/octet-stream' });
       const next = URL.createObjectURL(typed);
       if (!mountedRef.current) {
@@ -152,7 +159,9 @@ export function EncryptedMedia({
     return (
       <div className={cn('flex items-center gap-2 rounded-lg bg-secondary p-3 text-secondary-foreground', className)}>
         <Loader2 className="h-4 w-4 animate-spin" />
-        <span className="text-xs">Decrypting…</span>
+        <span className="text-xs">
+          {percent !== null && percent < 100 ? `Downloading ${percent}%` : 'Decrypting…'}
+        </span>
       </div>
     );
   }
@@ -184,29 +193,53 @@ export function EncryptedMedia({
     }
     if (kind === 'video') {
       return (
-        <video
-          src={url}
-          controls
-          playsInline
-          className={cn('max-h-72 w-full rounded-lg bg-secondary', className)}
-        />
+        <div>
+          <video
+            src={url}
+            controls
+            controlsList="nodownload"
+            playsInline
+            className={cn('max-h-72 w-full rounded-lg bg-secondary', className)}
+          />
+          <SaveFileButton blob={blobRef.current} name={name ?? 'video'} mime={mime ?? 'video/mp4'} />
+        </div>
       );
     }
     if (kind === 'audio') {
-      return <audio src={url} controls className={cn('w-full min-w-[200px]', className)} />;
+      return (
+        <div>
+          <audio
+            src={url}
+            controls
+            controlsList="nodownload"
+            className={cn('w-full min-w-[200px]', className)}
+          />
+          <SaveFileButton blob={blobRef.current} name={name ?? 'audio'} mime={mime ?? 'audio/mpeg'} />
+        </div>
+      );
     }
     return (
-      <a
-        href={url}
-        download={name ?? 'encrypted-file'}
+      <button
+        type="button"
+        disabled={saving !== null}
+        onClick={() => {
+          const blob = blobRef.current;
+          if (!blob) return;
+          setSaving(0);
+          void saveWithStatus(blob, name ?? 'encrypted-file', blob.type, setSaving).then(() =>
+            setSaving(null),
+          );
+        }}
         className={cn(
           'flex items-center gap-2 rounded-lg bg-secondary px-3 py-2 text-secondary-foreground transition-colors hover:bg-muted',
           className,
         )}
       >
         <Download className="h-4 w-4 shrink-0" />
-        <span className="truncate text-xs font-medium">{name ?? 'Download file'}</span>
-      </a>
+        <span className="truncate text-xs font-medium">
+          {saving !== null ? `Saving ${saving}%` : name ?? 'Download file'}
+        </span>
+      </button>
     );
   }
 

@@ -5,6 +5,8 @@ import { setSecureMode, secureModeSupported } from '@/lib/mestaSecure';
 import { peekTypeLabel, type PeekContent } from '@/services/peek';
 import type { MessageType } from '@/types/types';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
+import { saveWithStatus } from '@/lib/saveWithStatus';
 
 interface ViewOnceViewerProps {
   content: PeekContent;
@@ -164,14 +166,21 @@ export function ViewOnceViewer({ content, msgType, senderName, onClose }: ViewOn
               {[meta?.mime, formatSize(meta?.size)].filter(Boolean).join(' · ') || 'File'}
             </p>
             {content.url && (
-              <a
-                href={content.url}
-                download={meta?.name ?? 'view-once-file'}
+              <button
+                type="button"
+                onClick={() => {
+                  void fetch(content.url!)
+                    .then((response) => response.blob())
+                    .then((blob) =>
+                      saveWithStatus(blob, meta?.name ?? 'view-once-file', meta?.mime ?? blob.type),
+                    )
+                    .catch(() => toast.error('The file could not be saved.'));
+                }}
                 className="mt-4 inline-flex h-11 items-center justify-center gap-2 rounded-full bg-white px-5 text-sm font-semibold text-black transition-opacity hover:opacity-90"
               >
                 <Download className="h-4 w-4" />
                 Save file
-              </a>
+              </button>
             )}
           </div>
         )}

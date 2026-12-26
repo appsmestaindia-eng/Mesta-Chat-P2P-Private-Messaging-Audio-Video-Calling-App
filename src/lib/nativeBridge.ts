@@ -19,6 +19,19 @@ interface DownloadBridge {
   appendDownloadChunk?: (token: string, base64: string) => boolean;
   finishDownload?: (token: string) => string | null;
   abortDownload?: (token: string) => void;
+  downloadAllowed?: () => boolean;
+  askDownloadPermission?: () => void;
+}
+
+/** Android 9 and older ask the user once before a file can be saved. */
+async function storageAllowed(bridge: DownloadBridge): Promise<boolean> {
+  if (!bridge.downloadAllowed || !bridge.askDownloadPermission) return true;
+  if (bridge.downloadAllowed()) return true;
+  await new Promise<void>((resolve) => {
+    window.addEventListener('mesta:storage-answer', () => resolve(), { once: true });
+    bridge.askDownloadPermission!();
+  });
+  return bridge.downloadAllowed();
 }
 
 function downloadBridge(): DownloadBridge | null {
@@ -66,6 +79,13 @@ export async function saveLocalBlob(
     return { kind: 'browser' };
   }
 
+  if (!(await storageAllowed(bridge))) {
+    return {
+      kind: 'failed',
+      message: 'Allow Storage for Mesta Chat in the phone settings to save files.',
+    };
+  }
+
   const token = bridge.beginDownload!(filename, mime, blob.size);
   if (!token) return { kind: 'failed', message: 'The device could not start the download.' };
 
@@ -75,7 +95,7 @@ export async function saveLocalBlob(
     const bytes = new Uint8Array(await slice.arrayBuffer());
     if (!bridge.appendDownloadChunk!(token, toBase64(bytes))) {
       bridge.abortDownload!(token);
-      return { kind: 'failed', message: 'The device rejected part of the file.' };
+      return { kind: 'failed', message: 'The file could not be saved. Check the free space on this phone.' };
     }
     sent += bytes.length;
     onProgress?.(sent, blob.size);
@@ -83,7 +103,7 @@ export async function saveLocalBlob(
 
   const result = bridge.finishDownload!(token);
   if (!result) return { kind: 'failed', message: 'The device did not report where the file was saved.' };
-  if (result.startsWith('error:')) return { kind: 'failed', message: result };
+  if (result.startsWith('error:')) return { kind: 'failed', message: result.slice('error:'.length).trim() || 'The file could not be saved.' };
   return { kind: 'native', location: result };
 }
 

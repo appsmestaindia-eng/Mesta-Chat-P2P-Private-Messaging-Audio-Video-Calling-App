@@ -30,6 +30,7 @@ import { createFileTransfer, sendMessage, updateFileTransfer } from '@/services/
 import type { FileTransfer } from '@/services/api';
 import { encryptMessage } from '@/lib/e2ee';
 import { saveLocalFile } from '@/lib/localFiles';
+import { saveWithStatus } from '@/lib/saveWithStatus';
 import {
   applyProgress,
   registerTransfer,
@@ -294,12 +295,7 @@ export default function DirectTransferDialog({
 
   const download = () => {
     if (!savedBlob) return;
-    const url = URL.createObjectURL(savedBlob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = fileName ?? 'mesta-file';
-    anchor.click();
-    URL.revokeObjectURL(url);
+    void saveWithStatus(savedBlob, fileName ?? 'mesta-file', savedBlob.type);
   };
 
   const percent = progress && progress.total > 0 ? Math.min(100, (progress.bytes / progress.total) * 100) : 0;

@@ -125,6 +125,14 @@ public class MainActivity extends BridgeActivity {
             // The first token registration stopped at the permission prompt.
             emit("mesta:native-ready");
         }
+        if (requestCode == 7003) emit("mesta:storage-answer");
+    }
+
+    static void askStoragePermission() {
+        MainActivity activity = instance;
+        if (activity == null) return;
+        activity.runOnUiThread(() -> androidx.core.app.ActivityCompat.requestPermissions(
+            activity, new String[] { android.Manifest.permission.WRITE_EXTERNAL_STORAGE }, 7003));
     }
 
     /** Android 14 can withhold the full-screen ringing view until the user allows it. */

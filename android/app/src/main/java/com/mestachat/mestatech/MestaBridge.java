@@ -106,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.1.1";
+        return "1.1.2";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
@@ -211,6 +211,37 @@ public class MestaBridge {
     @JavascriptInterface
     public void clearShare() {
         IncomingShare.clear(context);
+    }
+
+    @JavascriptInterface
+    public boolean downloadAllowed() {
+        return DownloadSaver.allowed(context);
+    }
+
+    /** Android 9 and older ask first. The answer arrives as mesta:storage-answer. */
+    @JavascriptInterface
+    public void askDownloadPermission() {
+        MainActivity.askStoragePermission();
+    }
+
+    @JavascriptInterface
+    public String beginDownload(String name, String mime, double size) {
+        return DownloadSaver.begin(context, name, mime, (long) size);
+    }
+
+    @JavascriptInterface
+    public boolean appendDownloadChunk(String token, String base64) {
+        return DownloadSaver.append(token, base64);
+    }
+
+    @JavascriptInterface
+    public String finishDownload(String token) {
+        return DownloadSaver.finish(token);
+    }
+
+    @JavascriptInterface
+    public void abortDownload(String token) {
+        DownloadSaver.abort(token);
     }
 
     @JavascriptInterface
