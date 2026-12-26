@@ -137,7 +137,8 @@ final class PushHandler {
             .setContentIntent(ChatNotifications.action(context, "open", open, tag));
         PendingIntent accept = ChatNotifications.action(context, "call", callJson("accept", data, isGroup), tag);
         PendingIntent reject = ChatNotifications.action(context, "call", callJson("reject", data, isGroup), tag);
-        if (!isGroup && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        boolean callStyle = !isGroup && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        if (callStyle) {
             // The phone's own incoming-call layout: it stays open with both
             // buttons, also on the lock screen.
             builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(
@@ -151,6 +152,21 @@ final class PushHandler {
         // Repeats the ringtone until the call is answered, declined or times out.
         notification.flags |= Notification.FLAG_INSISTENT;
         manager.notify(tag, 0, notification);
+        if (callStyle) {
+            // Android can drop this layout without a word, for example just
+            // after an update of the app. The plain one is always accepted.
+            Context app = context.getApplicationContext();
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (MainActivity.isForeground() || IncomingCallActivity.isShowing(callId)
+                    || ChatNotifications.wasSeen(app, "over:" + callId) || isPosted(manager, tag)) return;
+                builder.setStyle(null)
+                    .addAction(0, "Accept", accept)
+                    .addAction(0, "Decline", reject);
+                Notification plain = builder.build();
+                plain.flags |= Notification.FLAG_INSISTENT;
+                manager.notify(tag, 0, plain);
+            }, 1_000);
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !manager.canUseFullScreenIntent()) {
             // The app asks for the permission the next time it opens.
             MestaBridge.prefs(context).edit().remove("full_screen_asked_at").apply();
@@ -192,6 +208,13 @@ final class PushHandler {
                 showAgain(manager, tag, callId, notification);
             }
         }, new IntentFilter(Intent.ACTION_USER_PRESENT));
+    }
+
+    private static boolean isPosted(NotificationManager manager, String tag) {
+        for (StatusBarNotification item : manager.getActiveNotifications()) {
+            if (tag.equals(item.getTag())) return true;
+        }
+        return false;
     }
 
     private static void showAgain(
