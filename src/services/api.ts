@@ -1024,6 +1024,24 @@ export async function updateCall(
   if (error) throw new Error(error.message);
 }
 
+/** Marks a call as missed, only while it is still ringing. */
+export async function missCall(id: string): Promise<boolean> {
+  const { data, error } = await db
+    .from('calls')
+    .update({ status: 'missed' })
+    .eq('id', id)
+    .eq('status', 'ringing')
+    .select('id');
+  if (error) throw new Error(error.message);
+  return Array.isArray(data) && data.length > 0;
+}
+
+export async function fetchCallStatus(id: string): Promise<string | null> {
+  const { data, error } = await db.from('calls').select('status').eq('id', id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as { status?: string } | null)?.status ?? null;
+}
+
 export async function joinCall(callId: string): Promise<void> {
   const { data } = await supabase.auth.getUser();
   const userId = data.user?.id;

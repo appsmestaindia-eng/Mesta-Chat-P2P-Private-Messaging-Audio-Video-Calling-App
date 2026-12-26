@@ -23,7 +23,7 @@ const PREFS_KEY = 'mesta:sounds';
 
 let ctx: AudioContext | null = null;
 let loopTimer: number | null = null;
-let activeNodes: OscillatorNode[] = [];
+let activeNodes: AudioScheduledSourceNode[] = [];
 let activeMaster: GainNode | null = null;
 let currentLoop: 'incoming' | 'ringback' | null = null;
 
@@ -119,7 +119,23 @@ export function playIncomingCall(): void {
   loopTimer = window.setInterval(cycle, 2600);
 }
 
-/** Ringback: a soft low pulse the caller hears while waiting. */
+const RINGBACK_SECONDS = 3;
+
+/**
+ * The network's own "tring tring": 400 Hz trembling at 25 Hz, two bursts of
+ * 0.4 s with 0.2 s between them, then two seconds of quiet.
+ */
+export function ringbackSample(t: number): number {
+  const at = t % RINGBACK_SECONDS;
+  const inBurst = at < 0.4 ? at : at >= 0.6 && at < 1 ? at - 0.6 : -1;
+  if (inBurst < 0) return 0;
+  // Soft edges keep the bursts from clicking.
+  const edge = Math.min(1, inBurst / 0.01, (0.4 - inBurst) / 0.01);
+  const tremble = 0.6 + 0.4 * Math.sin(2 * Math.PI * 25 * t);
+  return Math.sin(2 * Math.PI * 400 * t) * tremble * Math.max(0, edge);
+}
+
+/** Ringback: what the caller hears while the other phone rings. */
 export function playRingback(): void {
   if (currentLoop === 'ringback') return;
   const context = audio();
@@ -129,18 +145,20 @@ export function playRingback(): void {
   currentLoop = 'ringback';
 
   const master = context.createGain();
-  master.gain.value = level * 0.3;
+  master.gain.value = level * 0.6;
   master.connect(context.destination);
   activeMaster = master;
 
-  const cycle = () => {
-    const now = context.currentTime;
-    tone(context, master, 440, now, 0.9, 0.35, 'triangle');
-    tone(context, master, 480, now, 0.9, 0.2, 'triangle');
-  };
-
-  cycle();
-  loopTimer = window.setInterval(cycle, 3000);
+  // One looping buffer, so a throttled timer cannot make it stutter.
+  const buffer = context.createBuffer(1, context.sampleRate * RINGBACK_SECONDS, context.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < data.length; i += 1) data[i] = ringbackSample(i / context.sampleRate);
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  source.connect(master);
+  source.start();
+  activeNodes.push(source);
 }
 
 /** Outgoing message: a short rising confirmation blip. */
