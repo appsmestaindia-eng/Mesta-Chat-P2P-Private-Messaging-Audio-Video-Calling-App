@@ -41,7 +41,9 @@ final class PushHandler {
 
         if ("call_ended".equals(type) || "missed_call".equals(type)) {
             stopRinging(context, callId);
-            if ("missed_call".equals(type)) showPlain(context, manager, data, "missed:" + callId);
+            // The stop can overtake the ring; the late ring must stay quiet.
+            if (!callId.isEmpty()) ChatNotifications.firstSight(context, "over:" + callId);
+            if ("missed_call".equals(type)) MissedCalls.add(context, data);
             return;
         }
         if ("conversation_read".equals(type)) {
@@ -100,6 +102,7 @@ final class PushHandler {
 
         boolean isGroup = "group_call".equals(value(data, "type")) || !value(data, "groupCallId").isEmpty();
         String callId = value(data, "callId");
+        if (!callId.isEmpty() && ChatNotifications.wasSeen(context, "over:" + callId)) return;
         String tag = (isGroup ? "groupcall:" : "call:") + callId;
         String title = value(data, "title").isEmpty() ? value(data, "callerName") : value(data, "title");
         String caller = value(data, "senderName");

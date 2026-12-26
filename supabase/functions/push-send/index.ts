@@ -554,7 +554,8 @@ Deno.serve(async (req) => {
         pref: isVideo ? 'video_calls' : 'audio_calls',
         title: callerName,
         body: `Missed ${isVideo ? 'Video' : 'Audio'} Call from ${callerName}`,
-        tag: `call:${callRow.id}:missed`,
+        // One alert per caller; the service worker counts the calls in it.
+        tag: `missed:${callRow.conversation_id}`,
         url: '/app/calls',
       };
     } else {
@@ -1097,13 +1098,13 @@ Deno.serve(async (req) => {
     if (osConfig) {
       const isCall = copy.pref === 'audio_calls' || copy.pref === 'video_calls';
       const pushType =
-        category === 'call_end'
-          ? 'call_ended'
-          : isCall
-            ? missedCall
-              ? 'missed_call'
-              : 'call'
-            : 'message';
+        missedCall
+          ? 'missed_call'
+          : category === 'call_end'
+            ? 'call_ended'
+            : isCall
+              ? 'call'
+              : 'message';
       const isVideoCall = copy.pref === 'video_calls';
       // Privacy is applied per recipient, once, before either transport.
       const showPreview = !prefs.hide_content_on_lock_screen;
@@ -1150,6 +1151,30 @@ Deno.serve(async (req) => {
           deepLink: copy.url,
         };
         if (groupCallId) data.groupCallId = groupCallId;
+      } else if (pushType === 'missed_call') {
+        // Stops the ringing like 'call_ended' and leaves a missed call behind.
+        // A phone that is offline still gets it later, so the default lifetime
+        // stays.
+        collapseId = callId ?? undefined;
+        data = {
+          type: 'missed_call',
+          callId: callId ?? '',
+          chatId: conversationId ?? '',
+          callerId: actorId ?? '',
+          senderId: actorId ?? '',
+          recipientId: userId,
+          callerName: showSender ? title : '',
+          title: showSender ? title : 'Mesta Chat',
+          body: showSender ? body : 'Missed call',
+          avatarUrl: showSender ? (actorAvatar ?? '') : '',
+          callType: isVideoCall ? 'video' : 'audio',
+          missedAt: String(Date.now()),
+          showSender: showSender ? 'true' : 'false',
+          category: copy.pref,
+          url: copy.url,
+          deepLink: copy.url,
+          silent: silent ? 'true' : 'false',
+        };
       } else if (pushType === 'call') {
         androidChannelId = 'mesta_chat_calls_v5';
         ttlSeconds = 45;

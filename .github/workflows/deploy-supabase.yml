@@ -7,6 +7,11 @@ name: Deploy to Supabase
 
 on:
   workflow_dispatch:
+    inputs:
+      function:
+        description: Deploy only this function (empty means all)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -35,12 +40,15 @@ jobs:
         with:
           version: latest
       - name: Deploy Edge Functions
+        env:
+          ONLY: ${{ inputs.function }}
         run: |
           failed=""
           for dir in supabase/functions/*/; do
             fn=$(basename "$dir")
             # apply-* were one-off database patches that ran without a sign-in.
             case "$fn" in _shared|apply-*) continue;; esac
+            [ -z "$ONLY" ] || [ "$fn" = "$ONLY" ] || continue
             supabase functions deploy "$fn" --remote="$SUPABASE_PROJECT_REF" --yes > out.txt 2>&1 \
               && echo "ok: $fn" || { echo "::error::$fn failed"; tail -15 out.txt; failed="$failed $fn"; }
           done

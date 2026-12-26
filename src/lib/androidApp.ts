@@ -16,6 +16,7 @@ interface AndroidBridge {
   setOpenChat?: (conversationId: string) => void;
   setMutedChat?: (conversationId: string, until: number) => void;
   setCallActive?: (active: boolean) => void;
+  callsShown?: () => void;
   takeShare?: () => string | null;
   readShare?: (index: number, offset: number) => string;
   clearShare?: () => void;
@@ -83,6 +84,11 @@ export function setPushUser(userId: string): void {
 
 export function setNativeTheme(dark: boolean): void {
   bridge()?.setDarkTheme?.(dark);
+}
+
+/** The call list is on screen, so missed-call notifications can go. */
+export function callsShown(): void {
+  bridge()?.callsShown?.();
 }
 
 export function setCallActive(active: boolean): void {

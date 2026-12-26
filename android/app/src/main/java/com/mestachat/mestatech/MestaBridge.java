@@ -106,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.0.9";
+        return "1.1.0";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
@@ -174,6 +174,11 @@ public class MestaBridge {
     }
 
     /** Keeps this phone quiet for a muted chat even before the server knows. */
+    @JavascriptInterface
+    public void callsShown() {
+        MissedCalls.clear(context);
+    }
+
     @JavascriptInterface
     public void setMutedChat(String chatId, double until) {
         muteChat(context, chatId, (long) until);

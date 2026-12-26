@@ -213,8 +213,17 @@ self.addEventListener('push', (event) => {
       const title = redacted ? 'New message received' : data.title || 'Mesta Chat';
       const body = redacted ? 'Please unlock to see' : data.body || 'You have a new notification';
 
+      // Several missed calls from one person share an alert that counts them.
+      let missed = 0;
+      let text = body;
+      if (tag.startsWith('missed:') && !redacted) {
+        const [shown] = await self.registration.getNotifications({ tag });
+        missed = ((shown && shown.data && shown.data.missed) || 0) + 1;
+        text = missed === 1 ? `You got a missed call from ${title}` : `You got ${missed} missed calls from ${title}`;
+      }
+
       const options = {
-        body,
+        body: text,
         tag,
         renotify: data.renotify !== false,
         silent,
@@ -229,6 +238,7 @@ self.addEventListener('push', (event) => {
         data: {
           url: data.url || '/app',
           tag,
+          missed,
           eventId: data.eventId || null,
           category: data.category || 'messages',
           callId: data.callId || null,
