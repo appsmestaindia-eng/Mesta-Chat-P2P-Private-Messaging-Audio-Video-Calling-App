@@ -116,7 +116,7 @@ import {
 } from '@/lib/chatMemory';
 import { fetchMessagingPrivacy, type MessagingPrivacy } from '@/services/messagingPrivacy';
 import { markEventReadByMessageId } from '@/services/notifications';
-import { avatarUrl } from '@/services/storage';
+import { avatarUrl, downloadEncryptedMedia } from '@/services/storage';
 import type {
   Conversation,
   ConversationSummary,
@@ -1574,7 +1574,25 @@ export default function ChatRoomPage() {
     const link = `${window.location.origin}/app/chat/${conversationId}?m=${target.id}`;
     const urlInText = text.match(/https?:\/\/\S+/)?.[0] ?? null;
     const shareUrl = urlInText ?? link;
-    const ok = await shareItems([{ url: shareUrl }], text.trim() || undefined);
+    const words = text.trim() || undefined;
+    const meta = target.media_meta as { iv?: string; mime?: string; name?: string } | null;
+    if (target.media_path && meta?.iv) {
+      // The file itself, not a link that only members of this chat can open.
+      let url: string | null = null;
+      try {
+        const type = meta.mime || 'application/octet-stream';
+        const blob = await downloadEncryptedMedia(conversationId, target.media_path, meta.iv, type);
+        url = URL.createObjectURL(blob);
+        const ending = type.split('/')[1]?.split(/[;+]/)[0].replace('jpeg', 'jpg') ?? 'bin';
+        const name = meta.name || `mesta-${target.id.slice(0, 8)}.${ending}`;
+        if (await shareItems([{ url, name, mime: type }], words)) return;
+      } catch {
+        // Offered as a link below.
+      } finally {
+        if (url) URL.revokeObjectURL(url);
+      }
+    }
+    const ok = words ? await shareItems([], words) : await shareItems([{ url: shareUrl }]);
     if (ok) return;
     try {
       await navigator.clipboard.writeText(shareUrl);

@@ -677,6 +677,11 @@ export class GroupCallEngine {
   private screenStream: MediaStream | null = null;
   private screenSharing = false;
 
+  /** At least one other person receives what this device sends. */
+  get isConnected(): boolean {
+    return Array.from(this.peers.values()).some((entry) => entry.pc?.connectionState === 'connected');
+  }
+
   get isScreenSharing(): boolean {
     return this.screenSharing;
   }
