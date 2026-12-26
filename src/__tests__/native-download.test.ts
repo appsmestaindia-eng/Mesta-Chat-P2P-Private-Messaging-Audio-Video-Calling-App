@@ -73,7 +73,7 @@ describe('native download bridge', () => {
   it('surfaces a native error string', async () => {
     installBridge({ finishDownload: vi.fn(() => 'error: no space left') });
     const outcome = await saveLocalBlob(new Blob([new Uint8Array(10)]), 'a.bin', '');
-    expect(outcome).toEqual({ kind: 'failed', message: 'error: no space left' });
+    expect(outcome).toEqual({ kind: 'failed', message: 'no space left' });
   });
 
   it('falls back to a browser download without a bridge', async () => {
