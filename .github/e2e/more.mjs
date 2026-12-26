@@ -72,7 +72,7 @@ const free=async(max=25000)=>{const t=await until(async()=>!svc(),max);await sle
 const good=(n,on,r,max)=>ok('3 '+n,on&&r.t>=0&&r.t<max&&!r.projection&&!r.virtualDisplay&&!r.notification,'sharing was on: '+on+' '+JSON.stringify(r));
 const allow=async()=>{for(let i=0;i<6;i++){await sleep(2200);if(svc()&&!/systemui/.test(top()))break;tapText('start now','share screen','share entire screen','next','start')}};
 const net=(on)=>{if(on){adb('shell svc wifi enable');adb('shell svc data enable');adb('reverse tcp:54321 tcp:54321')}else{adb('reverse --remove tcp:54321');adb('shell svc wifi disable');adb('shell svc data disable')}};
-const freshB=async()=>{B=await br.newPage();await B.goto('http://localhost:4173/app');await B.waitForSelector('a[href^="/app/chats/"]',{timeout:40000});await sleep(2500)};
+const freshB=async()=>{B=await br.newPage();await B.goto('http://localhost:4173/app');await B.waitForSelector('a[href^="/app/chats/"]',{timeout:40000});await B.goto('http://localhost:4173/app/chats/'+main);await sleep(4000)};
 const kill=async()=>{const old=B;const c=await br.newCDPSession(old);c.send('Page.crash').catch(()=>{});await sleep(500);old.close().catch(()=>{})};
 const ghas=(t)=>js(has(t));
 const clear=async()=>{PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(4500);await js(btn('Close'));await B.getByRole('button',{name:'Close',exact:true}).first().click({timeout:1500}).catch(()=>{});await sleep(800)};
@@ -86,7 +86,7 @@ if(/isn.t responding/.test(ui())){tapText('wait');await sleep(4000)}
 on=await group1('leave');await js(btn('Leave'));good('group video: I leave',on,await free(),4000);await clear();
 on=await group1('endall');await js(btn('End for all'));good('group video: I end it for all',on,await free(),4000);await clear();
 on=await group1('other');await B.getByRole('button',{name:'Leave',exact:true}).click({timeout:8000}).catch(()=>{});good('group video: the last other person leaves',on,await free(),15000);await clear();
-on=await group1('server');PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");good('group video: the call is ended elsewhere',on,await free(),10000);await clear();
+on=await group1('server');PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");good('group video: the call is ended elsewhere',on,await free(),10000);ok('3 group video: the call screen is gone too',!(await ghas('Leave')));await clear();
 on=await group1('net');net(false);good('group video: network drops, nobody taps anything',on,await free(),25000);await js(btn('Leave'));net(true);await sleep(6000);await clear();
 on=await group1('crash');await kill();good('group video: the other device dies',on,await free(30000),30000);await js(btn('Leave'));await clear();await freshB();
 on=await group1('audio','voice');await js(btn('Leave'));good('group voice: I leave',on,await free(),4000);await clear();
@@ -112,8 +112,8 @@ const menuShare=async()=>{await go('/app/chats/'+main);await until(()=>js(`docum
  return js(`(()=>{const m=[...document.querySelectorAll('[role=menuitem]')].find(x=>x.innerText.trim()==='Share');if(!m)return false;m.click();return true})()`)};
 const sheet=()=>/chooser|ResolverActivity|intentresolver/i.test(top());
 const lastFile=()=>adb(`shell run-as ${P} ls -l cache/shared-out`).trim();
-for(const [f,t] of [['photo.jpg','image/jpeg'],['bill.pdf','application/pdf']]){const x=await inn1(f,t);await sleep(1500);const m=await menuShare();const s=await until(async()=>sheet(),12000);await sleep(2500);shot('out_'+f);
- const names=[...new Set([...ui().matchAll(/text="([^"]{2,60})"/g)].map(q=>q[1]))];ok('1 '+f+' in a chat: Share opens the sheet with the file',x==='sent'&&m&&s>=0,lastFile().replace(/\s+/g,' ')+' '+JSON.stringify(names).slice(0,200));
+for(const [f,t] of [['photo.jpg','image/jpeg'],['bill.pdf','application/pdf']]){const x=await inn1(f,t);await go('/app/chats/'+main);await until(()=>js(`/Tap to load photo|bill.pdf|13 B/.test([...document.querySelectorAll('[data-message-id]')].pop()?.innerText||'')`),20000);await sleep(1000);const m=await menuShare();const s=await until(async()=>sheet(),12000);await sleep(2500);shot('out_'+f);say('last message',await js(`[...document.querySelectorAll('[data-message-id]')].pop()?.innerText`));
+ const names=[...new Set([...ui().matchAll(/text="([^"]{2,60})"/g)].map(q=>q[1]))];ok('1 '+f+' in a chat: Share opens the sheet with the file',x==='sent'&&m&&s>=0&&!/No such/.test(lastFile()),lastFile().replace(/\s+/g,' ')+' '+JSON.stringify(names).slice(0,200));
  const before=PSQL("select count(*) from public.messages where media_path is not null");const p=tapText('mesta chat');if(p){await sleep(4000);const y=await sendTo('out_'+f);ok('1 '+f+' arrives as a file in the app picked in the sheet',y==='sent'&&+PSQL("select count(*) from public.messages where media_path is not null")>+before,y)}else{say('own app not on the first row',f);adb('shell input keyevent BACK');await sleep(1200)}}
 await B.goto('http://localhost:4173/app/chats/'+main);await B.locator('textarea[placeholder^="Write"]').fill('only these words');await B.keyboard.press('Enter');await until(async()=>(await js(texts)||[]).includes('only these words'),20000);
 {const m=await menuShare();const s=await until(async()=>sheet(),10000);await sleep(2500);shot('out_text');const u=ui();ok('1 a text message: Share opens the sheet with the words',m&&s>=0&&/only these words/.test(u)&&!/app\/chat\//.test(u),'');adb('shell input keyevent BACK');await sleep(1200)}
@@ -124,7 +124,7 @@ const L='https://chat.mesta.in';const link=async(n,u,want,cold)=>{const g=await 
 await go('/app/settings');await link('home page keeps the open screen','/',/^\/app\/settings$/,false);await link('address without a slash','',/^\/app/,false);
 await link('home page','/',/^\/app$/,true);await link('/app','/app',/^\/app$/,true);await link('/app','/app',/^\/app$/,false);
 await link('one chat','/app/chats/'+main,new RegExp('^/app/chats?/'+main),true);await link('one chat, short link','/chat/'+ours,new RegExp('^/app/chats?/'+ours),false);await link('shared message link','/app/chat/'+main+'?m=x',new RegExp('^/app/chats?/'+main),false);
-await link('calls','/app/calls',/^\/app\/calls$/,true);await link('settings','/app/settings',/^\/app\/settings$/,false);await link('group invite','/join/ABC123',/^\/join\/ABC123|^\/app/,false);await link('friend invite','/invite/ABC123',/invite\/ABC123|^\/app/,false);
+await link('calls','/app/calls',/^\/app\/calls$/,true);await link('settings','/app/settings',/^\/app\/settings$/,false);await link('group invite','/join/ABC123',/^\/join\/ABC123|^\/app/,false);await link('friend invite','/invite/ABC123',/^\/app$/,false);
 {adb('shell input keyevent HOME');const r=adb(`shell cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${L}/policies`);ok('2 the policy page stays in the browser',!r.includes(P))}
 // a link must not disturb a running call
 on=await call('link');const v=await tap(L+'/',false);ok('2 the home page link does not end a running call',on&&svc()&&await ghas('End call'),v);await js(btn('End call'));good('one to one: hang up after a link',on,await free(),4000);
