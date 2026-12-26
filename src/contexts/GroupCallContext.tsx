@@ -27,6 +27,10 @@ import { notifyCategory } from '@/lib/push';
 import { useAuth } from './AuthContext';
 import type { CallType } from '@/types/types';
 import { DEFAULT_ICE, iceServersForCall, loadIceServers } from '@/lib/iceServers';
+import { finishOnServer } from '@/lib/finishCall';
+
+/** Phones in a call report every ten seconds; longer silence means they are gone. */
+const recently = () => new Date(Date.now() - 5 * 60_000).toISOString();
 
 export type GroupCallPhase = 'idle' | 'connecting' | 'active' | 'ended';
 
@@ -277,11 +281,12 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
     if (active) {
       // Only this participant's session is closed; the call keeps running.
       await engine?.leave();
-      try {
+      // Saved again later if the network is gone, unless they are back in it.
+      void finishOnServer(async () => {
+        const now = engineRef.current;
+        if (now && now !== engine && callRef.current?.id === active.id) return;
         await leaveGroupCall(active.id);
-      } catch {
-        // The row is already gone if the call ended underneath us.
-      }
+      });
     }
     await teardown();
     setEndedReason('You left the call.');
@@ -381,9 +386,17 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
           .select('id')
           .eq('group_call_id', row.id)
           .eq('user_id', user.id)
-          .neq('status', 'left')
           .maybeSingle();
-        if (!seat && phaseRef.current === 'idle') {
+        // Leaving a call must not make it ring again on this phone.
+        if (seat) continue;
+        const { data: present } = await db
+          .from('group_call_participants')
+          .select('id')
+          .eq('group_call_id', row.id)
+          .neq('status', 'left')
+          .gt('last_seen_at', recently())
+          .limit(1);
+        if (present?.length && phaseRef.current === 'idle') {
           setIncoming(row as GroupCall);
           return;
         }
@@ -400,6 +413,7 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
         .select('group_call_id, group_calls!inner(id, status)')
         .eq('user_id', user.id)
         .neq('status', 'left')
+        .gt('last_seen_at', recently())
         .limit(1);
       const row = data?.[0] as { group_call_id: string } | undefined;
       if (!row || phaseRef.current !== 'idle') return;
@@ -424,7 +438,8 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
         { event: 'UPDATE', schema: 'public', table: 'group_calls', filter: `id=eq.${active.id}` },
         (payload) => {
           const row = payload.new as GroupCall;
-          if (row.status === 'ended' && phaseRef.current !== 'idle') {
+          // Someone who already left keeps their own message.
+          if (row.status === 'ended' && phaseRef.current !== 'idle' && phaseRef.current !== 'ended') {
             setEndedReason('Conversation Ended');
             setPhaseSafe('ended');
             void teardown();

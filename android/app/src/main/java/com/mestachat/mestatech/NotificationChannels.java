@@ -13,6 +13,7 @@ final class NotificationChannels {
     static final String CALLS = "mesta_calls";
     static final String SCREEN = "mesta_screen";
     static final String REPLY = "mesta_reply";
+    static final String DOWNLOADS = "mesta_downloads";
 
     /** The app's own purple, behind the small icon. */
     static final int BRAND = 0xFF5A63AC;
@@ -37,5 +38,8 @@ final class NotificationChannels {
 
         manager.createNotificationChannel(
             new NotificationChannel(REPLY, "Sending replies", NotificationManager.IMPORTANCE_MIN));
+
+        manager.createNotificationChannel(
+            new NotificationChannel(DOWNLOADS, "Downloads", NotificationManager.IMPORTANCE_LOW));
     }
 }

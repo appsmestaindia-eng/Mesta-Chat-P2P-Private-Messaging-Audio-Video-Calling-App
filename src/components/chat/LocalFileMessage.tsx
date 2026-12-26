@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { deleteLocalFile, getLocalFile, subscribeLocalFiles } from '@/lib/localFiles';
 import { getTransferByMessage, isRunning, percentOf, subscribeTransfers } from '@/lib/transferStore';
 import type { ActiveTransfer } from '@/lib/transferStore';
-import { saveLocalBlob } from '@/lib/nativeBridge';
+import { saveWithStatus } from '@/lib/saveWithStatus';
 import { ImageViewer } from '@/components/chat/ImageViewer';
 import { Progress } from '@/components/ui/progress';
 import {
@@ -144,14 +144,7 @@ export function LocalFileMessage({ messageId, name, mime, size, isOwn }: Props) 
     setDownloading(true);
     setDownloadPct(0);
     try {
-      const outcome = await saveLocalBlob(record.blob, name, record.mime, (sent, total) => {
-        setDownloadPct(total > 0 ? Math.round((sent / total) * 100) : 0);
-      });
-      if (outcome.kind === 'native') {
-        toast.success(`Saved to ${outcome.location}`);
-      } else if (outcome.kind === 'failed') {
-        toast.error(outcome.message);
-      }
+      await saveWithStatus(record.blob, name, record.mime, setDownloadPct);
     } finally {
       setDownloading(false);
       setDownloadPct(0);
@@ -305,6 +298,7 @@ export function LocalFileMessage({ messageId, name, mime, size, isOwn }: Props) 
           src={url}
           controls
           playsInline
+          controlsList="nodownload"
           preload="metadata"
           className="max-h-80 w-full rounded-lg bg-black"
           onPlay={onPlay}
@@ -317,6 +311,7 @@ export function LocalFileMessage({ messageId, name, mime, size, isOwn }: Props) 
         <audio
           src={url}
           controls
+          controlsList="nodownload"
           preload="metadata"
           className="w-full"
           onPlay={onPlay}

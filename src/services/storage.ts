@@ -195,15 +195,43 @@ export async function fetchPeekMedia(
   return new Blob([plain], mimeType ? { type: mimeType } : undefined);
 }
 
+/** The same file, read piece by piece so its progress can be shown. */
+async function fetchWithProgress(
+  path: string,
+  onProgress: (percent: number) => void,
+): Promise<ArrayBuffer | null> {
+  const { data } = await supabase.storage.from(MEDIA_BUCKET).createSignedUrl(path, 120);
+  if (!data?.signedUrl) return null;
+  const response = await fetch(data.signedUrl);
+  const total = Number(response.headers.get('content-length'));
+  if (!response.ok || !response.body || !total) return null;
+  const all = new Uint8Array(total);
+  const reader = response.body.getReader();
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (received + value.length > total) return null;
+    all.set(value, received);
+    received += value.length;
+    onProgress(Math.floor((received / total) * 100));
+  }
+  return received === total ? all.buffer : null;
+}
+
 export async function downloadEncryptedMedia(
   conversationId: string,
   path: string,
   iv: string,
   mimeType?: string,
+  onProgress?: (percent: number) => void,
 ): Promise<Blob> {
-  const { data, error } = await supabase.storage.from(MEDIA_BUCKET).download(path);
-  if (error || !data) throw new Error(error?.message ?? 'Media could not be downloaded.');
-  const bytes = await data.arrayBuffer();
+  let bytes = onProgress ? await fetchWithProgress(path, onProgress).catch(() => null) : null;
+  if (!bytes) {
+    const { data, error } = await supabase.storage.from(MEDIA_BUCKET).download(path);
+    if (error || !data) throw new Error(error?.message ?? 'Media could not be downloaded.');
+    bytes = await data.arrayBuffer();
+  }
   const plain = await decryptFile(conversationId, bytes, iv);
   // The MIME type must survive decryption: a blob URL with an empty type is
   // rejected by <video> on Android Chrome and Safari, which is why clips used

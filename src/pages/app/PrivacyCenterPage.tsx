@@ -46,6 +46,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
+import { saveLocalBlob } from '@/lib/nativeBridge';
 import { supabase } from '@/db/supabase';
 import {
   DISCOVERABILITY_OPTIONS,
@@ -552,14 +553,12 @@ export default function PrivacyCenterPage() {
     try {
       const payload = await requestDataExport(user.id);
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `mesta-data-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+      const saved = await saveLocalBlob(
+        blob,
+        `mesta-data-${new Date().toISOString().slice(0, 10)}.json`,
+        'application/json',
+      );
+      if (saved.kind === 'failed') throw new Error(saved.message);
       await logPrivacyAction(user.id, 'data_export_downloaded', {});
       toast.success('Your data export has been downloaded.');
       void loadAudit();
