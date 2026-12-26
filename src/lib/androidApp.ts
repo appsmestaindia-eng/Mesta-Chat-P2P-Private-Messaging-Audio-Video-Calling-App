@@ -10,6 +10,8 @@ interface AndroidBridge {
   replyResult?: (conversationId: string, text: string, sent: boolean) => void;
   actionDone?: () => void;
   keepReply?: (payload: string) => void;
+  chatActionDone?: (id: string) => void;
+  keepChatAction?: (payload: string) => void;
   pageShown?: () => void;
   setOpenChat?: (conversationId: string) => void;
   setMutedChat?: (conversationId: string, until: number) => void;
@@ -36,7 +38,7 @@ export function hasNativeScreenShare(): boolean {
 
 /** Delivers tapped notification actions, including one that launched the app. */
 export function onNativeAction(
-  kind: 'reply' | 'call' | 'open',
+  kind: 'reply' | 'call' | 'open' | 'chat',
   handler: (payload: Record<string, unknown>) => void,
 ): () => void {
   const take = () => {

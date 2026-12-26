@@ -106,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.0.6";
+        return "1.0.7";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
@@ -150,6 +150,17 @@ public class MestaBridge {
         queueAction(context, "reply", payload);
     }
 
+    @JavascriptInterface
+    public void chatActionDone(String id) {
+        ReplyService.actionFinished(id);
+    }
+
+    /** Could not reach the server; the app does it when it is next opened. */
+    @JavascriptInterface
+    public void keepChatAction(String payload) {
+        queueAction(context, "chat", payload);
+    }
+
     /** The page has drawn its first screen. */
     @JavascriptInterface
     public void pageShown() {
@@ -165,8 +176,12 @@ public class MestaBridge {
     /** Keeps this phone quiet for a muted chat even before the server knows. */
     @JavascriptInterface
     public void setMutedChat(String chatId, double until) {
+        muteChat(context, chatId, (long) until);
+    }
+
+    static void muteChat(Context context, String chatId, long until) {
         SharedPreferences.Editor editor = prefs(context).edit();
-        if (until > System.currentTimeMillis()) editor.putLong("mute:" + chatId, (long) until);
+        if (until > System.currentTimeMillis()) editor.putLong("mute:" + chatId, until);
         else editor.remove("mute:" + chatId);
         editor.apply();
         if (until > System.currentTimeMillis()) ChatNotifications.clear(context, chatId);

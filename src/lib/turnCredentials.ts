@@ -28,8 +28,8 @@ export interface TurnStatus {
   problems: string[];
 }
 
-/** Refresh this long before expiry so a call never starts on a dead credential. */
-const REFRESH_MARGIN_SECONDS = 120;
+/** Refresh this long before expiry, so a call does not outlive its credential. */
+const REFRESH_MARGIN_SECONDS = 30 * 60;
 
 let cached: { servers: RTCIceServer[]; expiresAt: number } | null = null;
 let inflight: Promise<RTCIceServer[]> | null = null;
