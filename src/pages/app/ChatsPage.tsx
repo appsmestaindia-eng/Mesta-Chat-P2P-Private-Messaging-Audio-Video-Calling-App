@@ -81,7 +81,7 @@ export default function ChatsPage() {
     user ? readSecretConversationIds(user.id) : null,
   );
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
   // `/app?chat=<id>` is the canonical deep-link form. The chat list is the
   // landing screen, so the redirect happens here rather than in a route of its
@@ -89,7 +89,8 @@ export default function ChatsPage() {
   useEffect(() => {
     const chatId = searchParams.get('chat');
     if (!chatId) return;
-    setSearchParams({}, { replace: true });
+    // The address is replaced below. Clearing it here as well would restart this
+    // effect and cancel the very step it is waiting for.
     // A deep link can name a chat that was deleted, or one this account was
     // never part of. Resolve it first so the user lands on the chat list with
     // an explanation instead of an empty room.
@@ -116,7 +117,7 @@ export default function ChatsPage() {
     return () => {
       cancelled = true;
     };
-  }, [searchParams, setSearchParams, navigate]);
+  }, [searchParams, navigate]);
 
   useEffect(() => {
     if (!user?.id) return;
