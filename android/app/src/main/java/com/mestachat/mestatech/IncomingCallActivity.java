@@ -119,6 +119,7 @@ public class IncomingCallActivity extends Activity {
     private void choose(String extra, boolean unlock) {
         Intent source = getIntent();
         String tag = source.getStringExtra("tag");
+        ChatNotifications.firstSight(this, "over:" + source.getStringExtra("callId"));
         getSystemService(NotificationManager.class).cancel(tag, 0);
         Intent action = new Intent(this, NotificationActionActivity.class)
             .setData(Uri.parse("mesta://screen/" + Uri.encode(tag) + "/" + extra))

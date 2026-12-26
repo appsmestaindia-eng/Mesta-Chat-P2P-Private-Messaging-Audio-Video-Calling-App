@@ -36,6 +36,8 @@ public class NotificationActionActivity extends Activity {
 
         getSystemService(NotificationManager.class).cancel(tag, 0);
         if ("call".equals(kind) && tag != null) {
+            // Taken or refused: this call may not ring here again.
+            ChatNotifications.firstSight(this, "over:" + tag.substring(tag.indexOf(':') + 1));
             IncomingCallActivity.dismiss(tag.substring(tag.indexOf(':') + 1));
         }
         if ("open".equals(kind) && tag != null && tag.startsWith("chat:")) {
