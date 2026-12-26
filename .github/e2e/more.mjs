@@ -75,16 +75,17 @@ const net=(on)=>{if(on){adb('shell svc wifi enable');adb('shell svc data enable'
 const freshB=async()=>{B=await br.newPage();await B.goto('http://localhost:4173/app');await B.waitForSelector('a[href^="/app/chats/"]',{timeout:40000});await sleep(2500)};
 const kill=async()=>{const old=B;const c=await br.newCDPSession(old);c.send('Page.crash').catch(()=>{});await sleep(500);old.close().catch(()=>{})};
 const ghas=(t)=>js(has(t));
-const clear=async()=>{PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(4500)};
+const clear=async()=>{PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(4500);await js(btn('Close'));await B.getByRole('button',{name:'Close',exact:true}).first().click({timeout:1500}).catch(()=>{});await sleep(800)};
 const group1=async(n,kind='video')=>{await go('/app/chats/'+ours);await until(()=>ghas('Start group '+kind+' call'),15000);await sleep(1000);await js(btn('Start group '+kind+' call'));
  try{if(await until(()=>ghas('Leave'),15000)<0)throw new Error('phone did not start it');await B.goto('http://localhost:4173/app/chats/'+ours);await B.locator('button').filter({hasText:/^\s*Join\s*$/}).first().click({timeout:30000});await B.getByRole('button',{name:'Leave',exact:true}).waitFor({timeout:20000})}catch(e){shot('nogroup'+n);await B.screenshot({path:`${D}/web_nogroup${n}.png`});say('B',String(e).slice(0,300),(await B.evaluate('document.body.innerText')).slice(-400).replace(/\n/g,' / '));say('A',(await js('document.body.innerText.slice(-400)')));return false}
  if(await until(()=>ghas('Share your screen'),20000)<0){shot('nogroup'+n);return false}
  const linked=await until(()=>B.evaluate(`[...document.querySelectorAll('video')].some(v=>v.videoWidth>0)`),30000);await sleep(2500);await js(btn('Share your screen'));await allow();const on=await until(()=>ghas('Stop sharing your screen'),8000)>=0;await sleep(4000);
  say('group',n,'service',svc(),'virtual display',vd(),'projection',proj(),'notification',note(),'connected',linked,'website video',await B.evaluate(`[...document.querySelectorAll('video')].map(v=>v.videoWidth+'x'+v.videoHeight).join()`));await B.screenshot({path:`${D}/web_g${n}.png`});shot('g'+n);return on&&svc()&&vd()};
 let on;
+if(/isn.t responding/.test(ui())){tapText('wait');await sleep(4000)}
 on=await group1('leave');await js(btn('Leave'));good('group video: I leave',on,await free(),4000);await clear();
 on=await group1('endall');await js(btn('End for all'));good('group video: I end it for all',on,await free(),4000);await clear();
-on=await group1('other');await B.getByRole('button',{name:'Leave',exact:true}).click();good('group video: the last other person leaves',on,await free(),15000);await clear();
+on=await group1('other');await B.getByRole('button',{name:'Leave',exact:true}).click({timeout:8000}).catch(()=>{});good('group video: the last other person leaves',on,await free(),15000);await clear();
 on=await group1('server');PSQL("update public.group_calls set status='ended',ended_at=now() where status<>'ended'");good('group video: the call is ended elsewhere',on,await free(),10000);await clear();
 on=await group1('net');net(false);good('group video: network drops, nobody taps anything',on,await free(),25000);await js(btn('Leave'));net(true);await sleep(6000);await clear();
 on=await group1('crash');await kill();good('group video: the other device dies',on,await free(30000),30000);await js(btn('Leave'));await clear();await freshB();
@@ -96,9 +97,9 @@ say('call after the drop, still open:',await ghas('End call'));net(true);await s
 on=await call('crash');await kill();good('one to one: the other device dies',on,await free(30000),30000);await js(btn('End call'));await clear();await freshB();
 const vcall=async(n)=>{const r=has;await go('/app/chats/'+main);await until(()=>ghas('Start video call'),10000);await sleep(800);await js(btn('Start video call'));try{await B.locator('button[aria-label="Accept"]').click({timeout:25000})}catch{return false}if(await until(()=>ghas('Share screen'),30000)<0)return false;await sleep(2500);await js(btn('Share screen'));await allow();const o=await until(()=>ghas('Stop sharing screen'),8000)>=0;await sleep(3000);await B.screenshot({path:`${D}/web_v${n}.png`});return o&&svc()&&vd()};
 on=await vcall('me');await js(btn('End call'));good('video call: I hang up',on,await free(),4000);await clear();
-on=await vcall('other');await B.locator('button[aria-label="End call"]').click();good('video call: the other person hangs up',on,await free(),6000);await clear();
+on=await vcall('other');await B.locator('button[aria-label="End call"]').click({timeout:8000}).catch(()=>{});good('video call: the other person hangs up',on,await free(),6000);await clear();
 // the page freezes completely while another app is in front
-on=await call('home');adb('shell input keyevent HOME');await sleep(6000);ok('3 sharing continues while another app is in front',on&&svc());await B.locator('button[aria-label="End call"]').click();good('one to one: the other hangs up while another app is in front',on,await free(),12000);adb(`shell am start -n ${P}/.MainActivity`);await sleep(2500);await clear();
+on=await call('home');adb('shell input keyevent HOME');await sleep(6000);ok('3 sharing continues while another app is in front',on&&svc());await B.locator('button[aria-label="End call"]').click({timeout:8000}).catch(()=>{});good('one to one: the other hangs up while another app is in front',on,await free(),12000);adb(`shell am start -n ${P}/.MainActivity`);await sleep(2500);await clear();
 on=await call('crashapp');adb('shell am crash '+P);await sleep(1500);good('the app itself crashes during a call',on,await free(),6000);await sleep(1500);tapText('close app','ok');adb(`shell am start -n ${P}/.MainActivity`);await sleep(3000);await attach();await sleep(4000);await clear();
 // ---- 1 files and messages out of a chat
 execSync('convert -size 900x700 plasma:orange-blue /tmp/photo.jpg; printf "%%PDF-1.4 test" > /tmp/bill.pdf',{shell:'/bin/bash'});
