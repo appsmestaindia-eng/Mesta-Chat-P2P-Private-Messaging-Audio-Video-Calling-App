@@ -101,7 +101,7 @@ adb(`shell cmd appops set ${P} USE_FULL_SCREEN_INTENT allow`);
 for(const [n,how] of [['app in the background','bg'],['again','bg'],['app closed','closed'],['app on screen','open']]){
  adb(`shell am start -n ${P}/.MainActivity`);await sleep(3500);await attach();
  if(how!=='open'){adb('shell input keyevent HOME');await sleep(1500)}if(how==='closed'){adb('shell am kill '+P);await sleep(1500)}
- await B.goto('http://localhost:4173/app/chats/'+main);await sleep(3000);const id=await bcall();let t=null;const w=await until(async()=>!!(t=tapText('accept')),15000);const s1=status(id);
+ await B.goto('http://localhost:4173/app/chats/'+main);await sleep(3000);const id=await bcall();let t=null;await sleep(2500);if(how!=='open')adb('shell cmd statusbar expand-notifications');await sleep(1500);const w=await until(async()=>!!(t=tapText('accept')),15000);const s1=status(id);
  await sleep(800);const after=top();const d=await until(async()=>status(id)==='active',25000);shot('open_'+n.replace(/ /g,'_'));ok(`7 unlocked, ${n}: Accept takes the call`,!!t&&d>=0,`found in ${w} ms, status at tap ${s1}, then ${status(id)} ${d} ms, `+after.slice(0,120));
  await sleep(1500);await endcall()}
 const log=adb('logcat -d');say('crashes',(log.match(/FATAL EXCEPTION/g)||[]).length,(log.match(/FATAL EXCEPTION[\s\S]{0,700}/)||[''])[0]);
