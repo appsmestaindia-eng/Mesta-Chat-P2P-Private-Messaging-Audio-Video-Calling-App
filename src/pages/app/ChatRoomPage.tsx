@@ -108,6 +108,7 @@ import {
 } from '@/services/api';
 import {
   adoptTexts,
+  addMissing,
   mergeMessages,
   noteMessage,
   readRoom,
@@ -588,6 +589,7 @@ export default function ChatRoomPage() {
 
     if (cachedMessages.length && onScreen) {
       source = 'cache';
+      setMessages((prev) => addMissing(prev, cachedMessages.filter((m: Message) => !hidden.has(m.id))));
       void decryptRows(cachedMessages);
     } else if (cachedMessages.length) {
       source = 'cache';

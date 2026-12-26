@@ -139,6 +139,16 @@ export function mergeMessages(prev: Message[], rows: Message[]): Message[] {
   );
 }
 
+/**
+ * Adds rows the screen does not have yet and leaves the others alone. The chat
+ * list saves new messages on the phone in the background, so a chat shown from
+ * memory can lack messages that the server is no longer asked for.
+ */
+export function addMissing(prev: Message[], rows: Message[]): Message[] {
+  const have = new Set(prev.map((item) => stableId(item.id)));
+  return mergeMessages(prev, rows.filter((row) => !have.has(stableId(row.id))));
+}
+
 /** Moves the known text of a temporary bubble to the stored row. */
 export function adoptTexts(
   texts: Record<string, string>,
