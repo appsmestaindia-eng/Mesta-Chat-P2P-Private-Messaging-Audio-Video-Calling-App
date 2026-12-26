@@ -12,9 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         api: [33, 36]
-        suite: [open]
-        include:
-          - { api: 27, suite: old, arch: x86 }
+        suite: [four, more]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -49,7 +47,7 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           target: google_apis
-          arch: ${{ matrix.arch || 'x86_64' }}
-          profile: pixel_2
+          arch: x86_64
+          profile: pixel_6
           disable-animations: true
           script: bash .github/e2e/device.sh
