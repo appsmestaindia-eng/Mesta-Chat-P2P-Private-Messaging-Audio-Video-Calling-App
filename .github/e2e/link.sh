@@ -48,8 +48,8 @@ P
 adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb shell am start -a android.intent.action.VIEW -d http://10.0.2.2:8000/warmup com.android.chrome >/dev/null; sleep 22; tapon "No thanks"; sleep 3; adb exec-out screencap -p > .github/shots/warm.png
 chrome http://10.0.2.2:8000/ x chrome_link; want $P/ "home page result tapped in Chrome opens the app"
-chrome http://10.0.2.2:8000/redirect x chrome_redirect; want $P/ "result that redirects to the home page opens the app"
-google() { adb shell am force-stop $P; adb shell am start -a android.intent.action.VIEW -d "https://www.google.com/search?q=mesta+chat" com.android.chrome >/dev/null; sleep 16; tapon "No thanks"; for i in 1 2 3 4; do adb exec-out screencap -p > .github/shots/$1_before.png; O=$(tapon "https://chat.mesta.in"); echo "$O"; case "$O" in *None*) adb shell input swipe $X $((Y+500)) $X $((Y-300)) 400; sleep 2;; *) break;; esac; done; sleep 10; adb exec-out screencap -p > .github/shots/$1_after.png; T=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tr -d '\r'); echo "T $T"; }
+chrome http://10.0.2.2:8000/x-redirect x chrome_redirect; want $P/ "result that redirects to the home page opens the app"
+google() { adb shell am force-stop $P; adb shell am start -a android.intent.action.VIEW -d "https://www.google.com/search?q=mesta+chat" com.android.chrome >/dev/null; sleep 16; tapon "No thanks"; for i in 1 2 3 4 5 6 7; do adb exec-out screencap -p > .github/shots/$1_before.png; O=$(tapon "https://chat.mesta.in"); echo "$O"; case "$O" in *None*) adb shell input swipe $X $((Y+500)) $X $((Y-300)) 400; sleep 2;; *) break;; esac; done; sleep 10; adb exec-out screencap -p > .github/shots/$1_after.png; T=$(adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | tr -d '\r'); echo "T $T"; }
 google google; want $P/ "the video: Google search, tap on the chat.mesta.in result, opens the app"
 adb uninstall $P >/dev/null
 chrome http://10.0.2.2:8000/ x chrome_noapp 8; want com.android.chrome "without the app the link stays in the browser"
