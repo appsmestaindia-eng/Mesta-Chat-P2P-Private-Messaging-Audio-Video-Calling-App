@@ -15,6 +15,7 @@ import {
   Video,
 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { callsShown } from '@/lib/androidApp';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
@@ -146,6 +147,7 @@ export default function CallsPage() {
       setCalls(history);
       setSummaries(conversations);
       setError(null);
+      if (document.visibilityState === 'visible') callsShown();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Call history could not be loaded.');
     } finally {

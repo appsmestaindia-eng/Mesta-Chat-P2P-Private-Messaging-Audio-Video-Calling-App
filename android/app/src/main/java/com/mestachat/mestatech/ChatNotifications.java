@@ -41,6 +41,14 @@ final class ChatNotifications {
         return true;
     }
 
+    static synchronized boolean wasSeen(Context context, String id) {
+        JSONArray seen = array(MestaBridge.prefs(context).getString("seen", null));
+        for (int i = 0; i < seen.length(); i++) {
+            if (id.equals(seen.optString(i))) return true;
+        }
+        return false;
+    }
+
     static synchronized void add(Context context, Map<String, String> data) {
         String chatId = value(data, "chatId");
         SharedPreferences prefs = MestaBridge.prefs(context);
