@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
@@ -152,7 +154,12 @@ final class PushHandler {
         }
         wakeScreen(context);
         if (context.getSystemService(KeyguardManager.class).isKeyguardLocked()) {
-            showAgainAfterUnlock(context.getApplicationContext(), manager, tag, callId, notification);
+            Context app = context.getApplicationContext();
+            showAgainAfterUnlock(app, manager, tag, callId, notification);
+            // Posted to a dark screen, some phones only play the sound. The
+            // screen is on now, so a second try can show it.
+            new Handler(Looper.getMainLooper()).postDelayed(
+                () -> showAgain(manager, tag, callId, notification), 2_000);
         }
     }
 
@@ -178,15 +185,22 @@ final class PushHandler {
             public void onReceive(Context ignored, Intent intent) {
                 context.unregisterReceiver(this);
                 long left = RING_MS - (SystemClock.elapsedRealtime() - started);
-                if (left < 2_000 || MainActivity.isForeground() || IncomingCallActivity.isShowing(callId)) return;
-                for (StatusBarNotification item : manager.getActiveNotifications()) {
-                    if (!tag.equals(item.getTag())) continue;
-                    manager.cancel(tag, 0);
-                    manager.notify(tag, 0, notification);
-                    return;
-                }
+                if (left < 2_000) return;
+                showAgain(manager, tag, callId, notification);
             }
         }, new IntentFilter(Intent.ACTION_USER_PRESENT));
+    }
+
+    private static void showAgain(
+        NotificationManager manager, String tag, String callId, Notification notification) {
+        if (MainActivity.isForeground() || IncomingCallActivity.isShowing(callId)) return;
+        for (StatusBarNotification item : manager.getActiveNotifications()) {
+            // Gone means answered, declined or ended.
+            if (!tag.equals(item.getTag())) continue;
+            manager.cancel(tag, 0);
+            manager.notify(tag, 0, notification);
+            return;
+        }
     }
 
     static void stopRinging(Context context, String callId) {
