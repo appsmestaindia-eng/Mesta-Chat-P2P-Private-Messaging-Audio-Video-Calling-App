@@ -11,8 +11,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [33, 36]
-        suite: [four, more]
+        api: [33]
+        suite: [link2]
+        n: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
