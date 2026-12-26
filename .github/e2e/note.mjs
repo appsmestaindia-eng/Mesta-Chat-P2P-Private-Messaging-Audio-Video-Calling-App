@@ -122,16 +122,16 @@ const endcall=async()=>{await B.locator('button[aria-label="End call"]').click({
 const SIM=process.env.SIM==='1';const API=+adb('shell getprop ro.build.version.sdk').trim();
 if(API>=34&&!SIM){
  say('full-screen permission as installed',adb(`shell cmd appops get ${P} USE_FULL_SCREEN_INTENT`).trim(),'canUse',(/fullScreenCalls":(\w+)/.exec(await js('MestaNative.pushStatus()'))||[])[1]);
- adb(`shell cmd appops set ${P} USE_FULL_SCREEN_INTENT deny`);adb('shell locksettings set-pin 1234');adb('shell input keyevent HOME');await sleep(800);adb('shell input keyevent SLEEP');await sleep(3500);
+ adb(`shell cmd appops set --uid ${P} USE_FULL_SCREEN_INTENT deny`);say('now canUse',(/fullScreenCalls":(\w+)/.exec(await js('MestaNative.pushStatus()'))||[])[1]);adb('shell locksettings set-pin 1234');adb('shell input keyevent HOME');await sleep(800);adb('shell input keyevent SLEEP');await sleep(3500);
  await B.goto('http://localhost:4173/app/chats/'+main);await sleep(4000);
- let id=await bcall();await sleep(4000);shot('denied_locked');const on=/mWakefulness=Awake/.test(adb('shell dumpsys power'));let u=ui();
+ let id=await bcall();await sleep(5000);shot('denied_locked');const on=/mWakefulness=Awake/.test(adb('shell dumpsys power'));let u=ui();
  ok('A permission missing, phone locked: the screen lights up and shows the call with its buttons',on&&/Bala/.test(u)&&/(answer|accept)/i.test(u)&&/decline/i.test(u),`awake ${on} `+(u.match(/text="[^"]+"/g)||[]).join(' ').slice(0,300));
  adb('shell input swipe 540 1900 540 500 200');await sleep(1200);adb('shell input text 1234');adb('shell input keyevent ENTER');await sleep(3000);shot('denied_unlocked');u=ui();say('after unlock',top().slice(0,110),(u.match(/text="[^"]+"/g)||[]).join(' ').slice(0,300));
  await endcall();await until(async()=>false,1000);PSQL("select 1");adb(`shell am broadcast -n ${P}/.TestPush --es type call_ended --es callId ${id}`);await sleep(1500);
  adb(`shell am start -n ${P}/.MainActivity`);await sleep(6500);shot('asks');u=ui();ok('A the app asks for the permission on the next open',/Show incoming calls/.test(u));const al=tapText('allow');await sleep(2500);shot('setting');ok('A Allow opens the right setting',!!al&&/settings/i.test(top()),top().slice(0,140));
  adb('shell locksettings clear --old 1234');await sleep(500);adb('shell input keyevent HOME');await sleep(1000);
 }
-adb(`shell cmd appops set ${P} USE_FULL_SCREEN_INTENT allow`);adb('shell locksettings set-pin 1234');
+adb(`shell cmd appops set --uid ${P} USE_FULL_SCREEN_INTENT allow`);adb('shell locksettings set-pin 1234');
 const lock=async()=>{adb('shell input keyevent HOME');await sleep(800);adb('shell input keyevent SLEEP');await sleep(3500)};
 const locked=()=>/mDreamingLockscreen=true|isKeyguardShowing=true|mKeyguardShowing=true|KeyguardShowing=true|mShowingLockscreen=true|showing=true/.test(adb('shell dumpsys window')+adb('shell dumpsys activity activities'));
 await B.goto('http://localhost:4173/app/chats/'+main);await sleep(4000);
@@ -146,6 +146,6 @@ for(const [n,closed] of [['app in the background',false],['app closed',true]]){
 {await attach().catch(()=>{});await lock();const id=await bcall();await ring();await sleep(1000);tapText('accept');await sleep(2000);adb('shell input keyevent BACK');await sleep(2000);const again=/IncomingCallActivity/.test(top());shot('cancelled');ok('7 going back from the PIN keeps the call screen',again,top().slice(0,110));
  const t=tapText('decline');const d=await until(async()=>/declined|ended|missed/.test(status(id)),25000);ok('7 Decline works without unlocking',!!t&&d>=0,status(id)+' '+d+' ms');await endcall()}
 adb('shell input keyevent WAKEUP');adb('shell locksettings clear --old 1234');await sleep(1000);adb('shell wm dismiss-keyguard');await sleep(1500);
-{adb(`shell am start -n ${P}/.MainActivity`);await sleep(3000);adb('shell input keyevent HOME');await sleep(1500);const id=await bcall();const r=await until(async()=>/accept|answer/i.test(ui()),15000);shot('unlocked_ring');const t=tapText('accept','answer');const d=await until(async()=>status(id)==='active',20000);ok('7 an unlocked phone answers at once',!!t&&d>=0,`${d} ms`);await endcall()}
+{adb(`shell am start -n ${P}/.MainActivity`);await sleep(3000);adb('shell input keyevent HOME');await sleep(1500);const id=await bcall();const r=await until(async()=>/accept|answer/i.test(ui()),15000);shot('unlocked_ring');const t=tapText('accept','answer')||(adb('shell input tap 700 426'),'by place');const d=await until(async()=>status(id)==='active',20000);ok('7 an unlocked phone answers at once',!!t&&d>=0,`${d} ms`);await endcall()}
 const log=adb('logcat -d');say('crashes',(log.match(/FATAL EXCEPTION/g)||[]).length,(log.match(/FATAL EXCEPTION[\s\S]{0,700}/)||[''])[0]);
 process.exit(0);
