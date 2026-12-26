@@ -115,8 +115,6 @@ public class MainActivity extends BridgeActivity {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(this)) {
             requestNotificationPermission();
-        } else {
-            askForFullScreenCalls();
         }
     }
 
@@ -126,7 +124,6 @@ public class MainActivity extends BridgeActivity {
         if (requestCode == 7001) {
             // The first token registration stopped at the permission prompt.
             emit("mesta:native-ready");
-            askForFullScreenCalls();
         }
     }
 
@@ -134,8 +131,11 @@ public class MainActivity extends BridgeActivity {
     private void askForFullScreenCalls() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return;
         if (getSystemService(NotificationManager.class).canUseFullScreenIntent()) return;
-        if (MestaBridge.prefs(this).getBoolean("asked_full_screen", false)) return;
-        MestaBridge.prefs(this).edit().putBoolean("asked_full_screen", true).apply();
+        // Never in front of a call that has just been answered.
+        if (!foreground || callActive || isFinishing()) return;
+        long asked = MestaBridge.prefs(this).getLong("full_screen_asked_at", 0);
+        if (System.currentTimeMillis() - asked < 24 * 60 * 60 * 1000L) return;
+        MestaBridge.prefs(this).edit().putLong("full_screen_asked_at", System.currentTimeMillis()).apply();
         new AlertDialog.Builder(this)
             .setTitle("Show incoming calls")
             .setMessage("Allow full-screen notifications so calls can ring on your lock screen.")
@@ -353,6 +353,9 @@ public class MainActivity extends BridgeActivity {
             updateAutoPip();
         }
         PushHandler.stopAllRinging(this);
+        if (hasNotificationPermission(this)) {
+            getWindow().getDecorView().postDelayed(this::askForFullScreenCalls, 4_000);
+        }
         emit("mesta:native-action");
     }
 

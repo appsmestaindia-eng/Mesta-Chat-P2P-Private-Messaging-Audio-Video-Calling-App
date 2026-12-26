@@ -106,7 +106,7 @@ public class MestaBridge {
 
     @JavascriptInterface
     public String getAppVersion() {
-        return "1.0.7";
+        return "1.0.8";
     }
 
     /** Adds an action for the page. Several replies can wait at once. */
