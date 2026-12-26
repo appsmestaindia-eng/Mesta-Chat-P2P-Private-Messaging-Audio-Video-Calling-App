@@ -94,6 +94,7 @@ const shut=async()=>{adb('shell cmd statusbar collapse');await sleep(800)};
 const ring=()=>until(async()=>/IncomingCallActivity/.test(top()),20000);
 const bcall=async()=>{await B.locator('button[aria-label="Start voice call"]').click({timeout:15000});await sleep(1500);const id=PSQL("select id from public.calls order by started_at desc limit 1");
  adb(`shell am broadcast -n ${P}/.TestPush --es type call --es category audio_calls --es callId ${id} --es chatId ${main} --es title Bala --es callerName Bala --es body ${enc('Incoming voice call')} --es callType audio --es recipientId ${a.user.id}`);return id};
+const tapAns=()=>{const x=ui();for(const m of x.matchAll(/<node [^>]*?text="([^"]*)"[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/g))if(/^\W*(answer|accept)\W*$/i.test(m[1])||/^\W*(answer|accept)\W*$/i.test(m[2])){adb(`shell input tap ${(+m[3]+ +m[5])>>1} ${(+m[4]+ +m[6])>>1}`);return m[1]||m[2]}return null};
 const status=(id)=>PSQL(`select status from public.calls where id='${id}'`);
 const endcall=async()=>{await B.locator('button[aria-label="End call"]').click({timeout:4000}).catch(()=>{});PSQL("update public.calls set status='ended',ended_at=now() where status in ('active','ringing')");await sleep(4500)};
 
@@ -101,7 +102,7 @@ adb(`shell cmd appops set ${P} USE_FULL_SCREEN_INTENT allow`);
 for(const [n,how] of [['app in the background','bg'],['again','bg'],['app closed','closed'],['app on screen','open']]){
  adb(`shell am start -n ${P}/.MainActivity`);await sleep(3500);await attach();
  if(how!=='open'){adb('shell input keyevent HOME');await sleep(1500)}if(how==='closed'){adb('shell am kill '+P);await sleep(1500)}
- await B.goto('http://localhost:4173/app/chats/'+main);await sleep(3000);const id=await bcall();let t=null;await sleep(2500);if(how!=='open')adb('shell cmd statusbar expand-notifications');await sleep(1500);const w=await until(async()=>!!(t=tapText('accept')),15000);const s1=status(id);
+ await B.goto('http://localhost:4173/app/chats/'+main);await sleep(3000);const id=await bcall();let t=null;await sleep(2500);if(how!=='open')adb('shell cmd statusbar expand-notifications');await sleep(1500);const w=await until(async()=>!!(t=tapAns()),15000);const s1=status(id);
  await sleep(800);const after=top();const d=await until(async()=>status(id)==='active',25000);shot('open_'+n.replace(/ /g,'_'));ok(`7 unlocked, ${n}: Accept takes the call`,!!t&&d>=0,`found in ${w} ms, status at tap ${s1}, then ${status(id)} ${d} ms, `+after.slice(0,120));
  await sleep(1500);await endcall()}
 const log=adb('logcat -d');say('crashes',(log.match(/FATAL EXCEPTION/g)||[]).length,(log.match(/FATAL EXCEPTION[\s\S]{0,700}/)||[''])[0]);
