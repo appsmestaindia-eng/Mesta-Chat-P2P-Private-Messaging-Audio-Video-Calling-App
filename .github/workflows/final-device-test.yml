@@ -12,8 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 33, suite: open, sim: 0, arch: x86_64 }
-          - { api: 36, suite: open, sim: 0, arch: x86_64 }
+          - { api: 33, suite: missed, sim: 0, arch: x86_64 }
+          - { api: 36, suite: missed, sim: 0, arch: x86_64 }
+          - { api: 27, suite: old, sim: 0, arch: x86 }
+          - { api: 36, suite: note, sim: 0, arch: x86_64 }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -26,6 +28,7 @@ jobs:
         with: { version: 3.8.0 }
       - name: Throwaway server
         run: |
+          sed -i "s#https://cfzvlsiouxajidyomvrh.supabase.co/functions#http://supabase_kong_cfzvlsiouxajidyomvrh:8000/functions#" supabase/migrations/*.sql; sed -i "s#https://api.onesignal.com/notifications#http://host.docker.internal:9999/#" supabase/functions/_shared/onesignal.ts
           supabase start -x studio,imgproxy,logflare,vector,mailpit,postgres-meta,supavisor 2>&1 | grep -vi "key\|secret" | tail -40
           supabase status -o env | sed 's/"//g' > s.env; set -a; . ./s.env; set +a
           echo "::add-mask::$SERVICE_ROLE_KEY"
