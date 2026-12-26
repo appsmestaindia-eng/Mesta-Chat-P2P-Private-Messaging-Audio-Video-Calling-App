@@ -31,7 +31,7 @@ describe('EncryptedMedia image viewer', () => {
     render(<EncryptedMedia {...props} />);
     fireEvent.click(screen.getByRole('button', { name: /Tap to load photo/ }));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'holiday.jpg' })).toBeTruthy());
-    expect(downloadMock).toHaveBeenCalledWith('conv-1', 'media/photo.enc', props.iv);
+    expect(downloadMock).toHaveBeenCalledWith('conv-1', 'media/photo.enc', props.iv, undefined, expect.any(Function));
   });
 
   it('opens the viewer when the thumbnail is tapped', async () => {
