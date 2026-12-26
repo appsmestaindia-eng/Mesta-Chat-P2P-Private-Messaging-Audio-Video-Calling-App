@@ -187,6 +187,8 @@ export function GroupCallProvider({ children }: { children: ReactNode }) {
         callType: row.call_type === 'video' ? 'video' : 'audio',
         iceServers: iceServersRef.current,
         onParticipants: (list) => {
+          // Closing down also reports participants; that must not revive the call.
+          if (engineRef.current !== engine) return;
           setParticipants(list);
           if (list.some((entry) => !entry.isSelf && entry.status === 'connected')) {
             setPhaseSafe('active');
