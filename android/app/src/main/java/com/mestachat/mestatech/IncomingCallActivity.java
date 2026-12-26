@@ -14,6 +14,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -21,19 +22,34 @@ import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.RequiresApi;
 
 /** The full-screen ringing view, shown over the lock screen. */
 public class IncomingCallActivity extends Activity {
 
+    private static final Object WATCH = new Object();
     private static IncomingCallActivity current;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private TextView status;
     private BroadcastReceiver unlocked;
+    private Intent waiting;
+    private boolean covered;
+    private boolean resumed;
+    private int late;
 
     @Override
-    @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        showOverLockScreen();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        current = this;
+        render();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void showOverLockScreen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -41,15 +57,26 @@ public class IncomingCallActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        current = this;
-        render();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+        showOverLockScreen();
         render();
     }
 
@@ -67,6 +94,7 @@ public class IncomingCallActivity extends Activity {
         root.addView(label(intent.getStringExtra("title"), 30, Color.WHITE));
         status = label(intent.getStringExtra("body"), 16, Color.LTGRAY);
         root.addView(status);
+        waiting = null;
         View space = new View(this);
         root.addView(space, new LinearLayout.LayoutParams(1, 0, 1f));
 
@@ -110,6 +138,9 @@ public class IncomingCallActivity extends Activity {
     /** The call opens behind the lock screen otherwise, where nobody sees it. */
     private void unlockThen(KeyguardManager keyguard, Intent action) {
         status.setText("Unlock your phone to answer");
+        waiting = action;
+        covered = false;
+        late = 0;
         // Typing a PIN takes a moment; the ringing time must not cut it short.
         handler.removeCallbacksAndMessages(null);
         handler.postDelayed(this::finish, 60_000);
@@ -119,36 +150,82 @@ public class IncomingCallActivity extends Activity {
         unlocked = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                answer(action);
+                answer(waiting);
             }
         };
         registerReceiver(unlocked, new IntentFilter(Intent.ACTION_USER_PRESENT));
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            showUnlockScreen();
+            leaveLockScreen(keyguard);
             return;
         }
+        // Some phones ignore the request and keep this view on top of the lock
+        // screen, so the PIN never appears.
+        handler.postDelayed(() -> {
+            boolean old = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P;
+            if (waiting != null && (old || !covered)) leaveLockScreen(keyguard);
+        }, 1_000);
+        watchUnlock(keyguard);
+        askForUnlock(keyguard);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private void askForUnlock(KeyguardManager keyguard) {
         keyguard.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
             @Override
             public void onDismissSucceeded() {
-                answer(action);
+                answer(waiting);
             }
 
             @Override
             public void onDismissError() {
-                if (keyguard.isKeyguardLocked()) showUnlockScreen();
-                else answer(action);
+                if (!keyguard.isKeyguardLocked()) answer(waiting);
+                else if (waiting != null) leaveLockScreen(keyguard);
             }
         });
     }
 
+    /** Gives the screen back to the lock screen, which then takes the PIN itself. */
     @SuppressWarnings("deprecation")
-    private void showUnlockScreen() {
+    private void leaveLockScreen(KeyguardManager keyguard) {
+        if (isFinishing()) return;
+        if (!keyguard.isKeyguardLocked()) {
+            answer(waiting);
+            return;
+        }
+        covered = true;
+        Toast.makeText(getApplicationContext(), "Unlock your phone to answer", Toast.LENGTH_LONG).show();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) setShowWhenLocked(false);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+        watchUnlock(keyguard);
+    }
+
+    /** The unlock itself is the signal; not every phone announces it. */
+    private void watchUnlock(KeyguardManager keyguard) {
+        handler.removeCallbacksAndMessages(WATCH);
+        handler.postAtTime(() -> {
+            if (waiting == null) return;
+            if (keyguard.isKeyguardLocked()) watchUnlock(keyguard);
+            else answer(waiting);
+        }, WATCH, SystemClock.uptimeMillis() + 400);
+    }
+
+    /** The PIN screen takes the focus when it opens over this view. */
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (waiting != null && !focused) covered = true;
     }
 
     private void answer(Intent action) {
-        if (isFinishing()) return;
+        if (action == null || isFinishing()) return;
+        // Android 10+ only opens the app from a view that is on the screen again.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !resumed && late++ < 10) {
+            watchUnlock(getSystemService(KeyguardManager.class));
+            return;
+        }
+        waiting = null;
         startActivity(action);
         finish();
     }

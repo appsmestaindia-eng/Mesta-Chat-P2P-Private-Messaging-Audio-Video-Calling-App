@@ -1,13 +1,20 @@
 package com.mestachat.mestatech;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.Person;
 import java.util.Map;
 import org.json.JSONObject;
 
@@ -122,15 +129,64 @@ final class PushHandler {
             .setOngoing(true)
             .setTimeoutAfter(RING_MS)
             .setFullScreenIntent(fullScreen, true)
-            .setContentIntent(ChatNotifications.action(context, "open", open, tag))
-            .addAction(0, isGroup ? "Join" : "Accept", ChatNotifications.action(
-                context, "call", callJson("accept", data, isGroup), tag))
-            .addAction(0, isGroup ? "Dismiss" : "Decline", ChatNotifications.action(
-                context, "call", callJson("reject", data, isGroup), tag));
+            .setContentIntent(ChatNotifications.action(context, "open", open, tag));
+        PendingIntent accept = ChatNotifications.action(context, "call", callJson("accept", data, isGroup), tag);
+        PendingIntent reject = ChatNotifications.action(context, "call", callJson("reject", data, isGroup), tag);
+        if (!isGroup && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // The phone's own incoming-call layout: it stays open with both
+            // buttons, also on the lock screen.
+            builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(
+                new Person.Builder().setName(title.isEmpty() ? "Mesta Chat" : title).setImportant(true).build(),
+                reject, accept));
+        } else {
+            builder.addAction(0, isGroup ? "Join" : "Accept", accept)
+                .addAction(0, isGroup ? "Dismiss" : "Decline", reject);
+        }
         Notification notification = builder.build();
         // Repeats the ringtone until the call is answered, declined or times out.
         notification.flags |= Notification.FLAG_INSISTENT;
         manager.notify(tag, 0, notification);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !manager.canUseFullScreenIntent()) {
+            // The app asks for the permission the next time it opens.
+            MestaBridge.prefs(context).edit().remove("full_screen_asked_at").apply();
+        }
+        wakeScreen(context);
+        if (context.getSystemService(KeyguardManager.class).isKeyguardLocked()) {
+            showAgainAfterUnlock(context.getApplicationContext(), manager, tag, callId, notification);
+        }
+    }
+
+    /** Without the full-screen view the phone would ring with a dark screen. */
+    @SuppressWarnings("deprecation")
+    private static void wakeScreen(Context context) {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        if (power.isInteractive()) return;
+        try {
+            power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "mesta:ringing").acquire(15_000);
+        } catch (RuntimeException ignored) {
+            // The ringtone and the notification are already there.
+        }
+    }
+
+    /** A phone unlocked while it rings shows the call, not only its sound. */
+    private static void showAgainAfterUnlock(
+        Context context, NotificationManager manager, String tag, String callId, Notification notification) {
+        long started = SystemClock.elapsedRealtime();
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context ignored, Intent intent) {
+                context.unregisterReceiver(this);
+                long left = RING_MS - (SystemClock.elapsedRealtime() - started);
+                if (left < 2_000 || MainActivity.isForeground() || IncomingCallActivity.isShowing(callId)) return;
+                for (StatusBarNotification item : manager.getActiveNotifications()) {
+                    if (!tag.equals(item.getTag())) continue;
+                    manager.cancel(tag, 0);
+                    manager.notify(tag, 0, notification);
+                    return;
+                }
+            }
+        }, new IntentFilter(Intent.ACTION_USER_PRESENT));
     }
 
     static void stopRinging(Context context, String callId) {
