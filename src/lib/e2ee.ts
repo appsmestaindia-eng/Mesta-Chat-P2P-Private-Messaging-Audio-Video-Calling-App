@@ -66,11 +66,22 @@ export async function ensureDevice(userId: string): Promise<DeviceIdentity> {
       { onConflict: 'id' },
     );
     if (error) console.error('device registration failed', error.message);
+    return !error;
+  };
+  // Nobody can pass a chat key to a device the server does not know, so a slow
+  // start or a dropped connection must not be the end of it.
+  const registerAgain = async () => {
+    for (const delay of [1000, 3000, 8000, 20_000, 60_000]) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (await register()) return;
+    }
   };
   // A new device must be known before keys can be wrapped for it. A known one
   // only refreshes its entry, which nothing has to wait for.
-  if (registered) void register();
-  else await register();
+  const first = register().then((done) => {
+    if (!done) void registerAgain();
+  });
+  if (!registered) await first;
 
   identity = stored;
   return stored;
