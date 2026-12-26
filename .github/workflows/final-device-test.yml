@@ -12,16 +12,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 34, suite: rings, sim: 2, arch: x86_64 }
-          - { api: 34, suite: rings, sim: 3, arch: x86_64 }
-          - { api: 34, suite: rings, sim: 4, arch: x86_64 }
-          - { api: 36, suite: rings, sim: 2, arch: x86_64 }
-          - { api: 36, suite: rings, sim: 3, arch: x86_64 }
-          - { api: 36, suite: rings, sim: 4, arch: x86_64 }
-          - { api: 36, suite: missed, sim: 0, arch: x86_64 }
-          - { api: 34, suite: missed, sim: 0, arch: x86_64 }
-          - { api: 36, suite: note, sim: 0, arch: x86_64 }
-          - { api: 36, suite: open, sim: 0, arch: x86_64 }
+          - { api: 36, suite: gcall, sim: 0, arch: x86_64 }
+          - { api: 33, suite: gcall, sim: 0, arch: x86_64 }
+          - { api: 36, suite: down, sim: 0, arch: x86_64 }
+          - { api: 33, suite: down, sim: 0, arch: x86_64 }
+          - { api: 27, suite: olddown, sim: 0, arch: x86 }
+          - { api: 36, suite: more, sim: 0, arch: x86_64 }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
