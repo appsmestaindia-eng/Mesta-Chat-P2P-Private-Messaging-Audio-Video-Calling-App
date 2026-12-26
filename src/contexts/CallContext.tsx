@@ -21,6 +21,7 @@ import { canShareScreen } from '@/lib/capabilities';
 import { notifyCategory } from '@/lib/push';
 import { reportCall } from '@/lib/callActivity';
 import { finishOnServer } from '@/lib/finishCall';
+import { closeUnanswered, INCOMING_LIMIT_MS, RING_LIMIT_MS } from '@/lib/ringLimit';
 import { watchShare } from '@/lib/shareWatch';
 import { ensureRealtimeAuth } from '@/lib/realtimeAuth';
 import { playCallEvent, playIncomingCall, playRingback, stopSounds } from '@/lib/sounds';
@@ -28,6 +29,8 @@ import { keepScreenAwake, releaseScreenAwake } from '@/lib/wakeLock';
 import {
   answerCall,
   endCall as endCallRpc,
+  fetchCallStatus,
+  missCall,
   fetchMyActiveCall,
   fetchSettings,
   startCall as startCallRpc,
@@ -508,7 +511,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     await declineCallInternal();
   }, [cleanup]);
 
-  const endCall = useCallback(async () => {
+  const finishCall = useCallback(async (save: (id: string) => Promise<unknown>) => {
     const active = callRef.current;
     // The shared screen stops with the tap, whatever the network does.
     const screen = screenTrackRef.current;
@@ -522,7 +525,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         event: 'ended',
         payload: { callId: active.id },
       });
-      void finishOnServer(() => endCallRpc(active.id));
+      void finishOnServer(() => save(active.id));
     }
     callRef.current = null;
     setCall(null);
@@ -532,6 +535,8 @@ export function CallProvider({ children }: { children: ReactNode }) {
     await cleanup();
     window.setTimeout(() => setPhaseSafe('idle'), 900);
   }, [cleanup, sendSignal, user]);
+
+  const endCall = useCallback(() => finishCall(endCallRpc), [finishCall]);
 
   const toggleMute = useCallback(() => {
     const stream = localStreamRef.current;
@@ -793,12 +798,33 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   // Ringtone for the receiver, ringback for the caller. Both stop the moment
   // the call is answered, declined, cancelled or disconnected.
+  const calling =
+    (phase === 'outgoing' || phase === 'connecting') &&
+    call?.initiator_id === user?.id &&
+    call?.status === 'ringing';
   useEffect(() => {
     if (phase === 'incoming') playIncomingCall();
-    else if (phase === 'outgoing' || phase === 'connecting') playRingback();
+    else if (calling) playRingback();
     else stopSounds();
     return () => stopSounds();
-  }, [phase]);
+  }, [phase === 'incoming', calling]);
+
+  // Nobody answers: the call ends by itself and is listed as missed.
+  const ringingId = phase === 'incoming' || calling ? call?.id : undefined;
+  useEffect(() => {
+    if (!ringingId) return;
+    const timer = window.setTimeout(() => {
+      void closeUnanswered(
+        () => missCall(ringingId),
+        () => fetchCallStatus(ringingId),
+      ).then((result) => {
+        if (result === 'answered' || callRef.current?.id !== ringingId) return;
+        if (phaseRef.current === 'active') return;
+        void finishCall(missCall);
+      });
+    }, calling ? RING_LIMIT_MS : INCOMING_LIMIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [ringingId, calling, finishCall]);
 
   // One-shot cues on lifecycle transitions. The ref makes each transition fire
   // exactly once, so re-renders and duplicate Realtime events cannot repeat it.
